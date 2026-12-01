@@ -5,6 +5,7 @@ import type { DealFlowState } from '../hooks/useDealFlowState';
 import { apiWebchatList, apiWebchatSend } from '../lib/api';
 import type { ApiMensaje } from '../lib/api';
 import { PlantillasNegocio } from '../components/PlantillasNegocio';
+import { SeguimientoPersonalizado } from '../components/SeguimientoPersonalizado';
 
 /** Grupo de opciones tipo segmento para el tono/estilo del asistente. */
 function SegChips<T extends string | boolean>({ label, value, opciones, onPick }: { label: string; value: T | undefined; opciones: { v: T; t: string }[]; onPick: (v: T) => void }) {
@@ -318,12 +319,19 @@ export function Asistente({ df }: { df: DealFlowState }) {
                 <Campo titulo="Instrucciones de venta" ayuda="Escríbelo como se lo dirías a un empleado nuevo: qué ofrecer, cómo responder precios, qué destacar.">
                   <textarea className="df-input" value={df.assistantText} onChange={(ev) => df.setAssistantText(ev.target.value)} rows={9} style={{ ...inputSt, fontSize: 14, lineHeight: 1.6 }} />
                 </Campo>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--df-bg)', border: '1px solid var(--df-border)', borderRadius: 10, padding: '12px 14px' }}>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}><IcoTexto n="chat" tam={15} degradado />Mensaje automático de actividad</div>
-                    <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>Si el cliente deja de responder, le vuelve a escribir a los <b>5 min</b>, <b>30 min</b> y <b>1 hora</b>, según lo que hablaban. Se detiene apenas responde y respeta la ventana de 24 h.</div>
+                <div style={{ background: 'var(--df-bg)', border: '1px solid var(--df-border)', borderRadius: 10, padding: '12px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}><IcoTexto n="chat" tam={15} degradado />Mensaje automático de actividad</div>
+                      <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>
+                        {e.seguimiento?.personalizado
+                          ? <>Si el cliente deja de responder, le escribe con <b>tus mensajes personalizados</b> ({e.seguimiento.pasos?.length || 0}). Se detiene apenas responde y respeta la ventana de 24 h.</>
+                          : <>Si el cliente deja de responder, le vuelve a escribir a los <b>5 min</b>, <b>30 min</b> y <b>1 hora</b>, según lo que hablaban. Se detiene apenas responde y respeta la ventana de 24 h.</>}
+                      </div>
+                    </div>
+                    <Switch on={df.seguimientoActivo} onChange={df.toggleSeguimientoActivo} />
                   </div>
-                  <Switch on={df.seguimientoActivo} onChange={df.toggleSeguimientoActivo} />
+                  {df.seguimientoActivo && <SeguimientoPersonalizado value={e.seguimiento} onChange={(v) => set({ seguimiento: v })} />}
                 </div>
               </>
             )}

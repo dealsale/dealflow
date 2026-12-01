@@ -7,7 +7,7 @@ import { confirmar } from '../../components/dialogs';
 import { apiAdminTiendaOnline, apiAdminAjustarTiendaOnline, type MembresiaTienda, apiAdminSoporte, apiAdminGuardarSoporte, apiAdminProbarSoporte, type CfgSoporteAdmin, apiAdminPagos, apiAdminGuardarPagos, type CfgPagosAdmin, apiAdminAuditoriaRemitentes, type AuditoriaRemitentes } from '../../lib/api';
 import { apiSeguridad, type PuntoSeguridad, type AccesoEquipo, apiAdminCorreo, apiAdminCorreoPrueba, type EstadoCorreo } from '../../lib/api';
 import { apiCifrado, apiPapelera, apiPapeleraRestaurar, apiRespaldoEliminar, apiPapeleraEliminar, type EspacioDisco, apiRespaldoAhora, type TiendaPapelera, type Respaldo } from '../../lib/api';
-import { apiAjustarMensualidad, apiPlanAjustes, type AjustePlan } from '../../lib/api';
+import { apiAjustarMensualidad, apiPlanAjustes, type AjustePlan, apiRecordarVencimiento } from '../../lib/api';
 
 const labelStyle: React.CSSProperties = { color: 'var(--df-text-muted)', fontSize: 12, fontWeight: 600, marginBottom: 5 };
 const inputStyle: React.CSSProperties = { width: '100%', boxSizing: 'border-box', border: '1px solid var(--df-border)', borderRadius: 8, padding: '10px 12px', fontFamily: 'inherit', fontSize: 13 };
@@ -76,6 +76,8 @@ export function Cuentas({ df }: { df: DealFlowState }) {
       {df.accCreated && (
         <div style={{ background: 'var(--df-brand-subtle-2)', border: '1px solid var(--df-brand-border)', color: 'var(--df-brand-dark)', borderRadius: 10, padding: '11px 14px', fontSize: 13, fontWeight: 600, marginBottom: 14 }}>✓ {df.accCreated}</div>
       )}
+
+      {df.accounts.length > 0 && <RecordarVencimiento df={df} />}
 
       {/* El detalle y la edición de cada tienda se despliegan INLINE debajo de su fila. */}
 
@@ -644,6 +646,59 @@ function SeguridadEquipo() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Recordatorio de vencimiento a mano: eliges a quiénes (vencen hoy, mañana, en 3 días o ya vencidas),
+ * ves la lista y les llega el correo «Tu plan vence…», una notificación al celular del dueño y un aviso.
+ */
+const GRUPOS_VENCE: { id: string; label: string; desde: number; hasta: number }[] = [
+  { id: 'hoy', label: 'Vencen hoy (0 días)', desde: 0, hasta: 0 },
+  { id: 'manana', label: 'Vencen mañana', desde: 1, hasta: 1 },
+  { id: 'tres', label: 'Vencen en 3 días o menos', desde: 0, hasta: 3 },
+  { id: 'vencidas', label: 'Ya vencidas (últimos 7 días)', desde: -7, hasta: -1 },
+];
+function RecordarVencimiento({ df }: { df: DealFlowState }) {
+  const [grupo, setGrupo] = useState('hoy');
+  const [enviando, setEnviando] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+  const g = GRUPOS_VENCE.find((x) => x.id === grupo) || GRUPOS_VENCE[0];
+  const cuentas = df.accounts.filter((a) => a.inicialPagado && a.diasRestantes != null && a.diasRestantes >= g.desde && a.diasRestantes <= g.hasta);
+  const enviar = async () => {
+    if (!cuentas.length) return;
+    const nombres = cuentas.slice(0, 12).map((a) => a.tienda).join(', ') + (cuentas.length > 12 ? ` y ${cuentas.length - 12} más` : '');
+    if (!(await confirmar({ titulo: `Recordar a ${cuentas.length} cuenta${cuentas.length === 1 ? '' : 's'}`, mensaje: `Les llega un correo diciendo que su plan vence (con el botón para renovar), una notificación al celular del dueño si la tiene activada y un aviso en su panel. Cuentas: ${nombres}.`, aceptar: 'Enviar recordatorio' }))) return;
+    setEnviando(true); setMsg(null);
+    const r = await apiRecordarVencimiento(cuentas.map((a) => String(a.id)));
+    setEnviando(false);
+    if (r.error || !r.data) { setMsg({ ok: false, texto: r.error || 'No se pudo enviar.' }); return; }
+    const d = r.data;
+    const partes = [`Recordatorio enviado a ${d.enviados} cuenta${d.enviados === 1 ? '' : 's'}`];
+    if (d.correoListo) partes.push(`${d.correos} correo${d.correos === 1 ? '' : 's'} enviado${d.correos === 1 ? '' : 's'}`);
+    else partes.push('ojo: el servidor no tiene servicio de correo configurado, así que solo salieron la notificación y el aviso en su panel');
+    if (d.repetidas.length) partes.push(`a ${d.repetidas.length} no se les repitió porque ya se les recordó en las últimas 12 horas (${d.repetidas.slice(0, 5).join(', ')}${d.repetidas.length > 5 ? '…' : ''})`);
+    setMsg({ ok: d.enviados > 0 || d.repetidas.length > 0, texto: partes.join(' · ') + '.' });
+  };
+  return (
+    <div style={{ background: 'var(--df-surface)', border: '1px solid var(--df-border)', borderRadius: 12, padding: '14px 16px', boxShadow: '0 1px 2px rgba(15,23,42,.04)', marginBottom: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14.5 }}><IcoTexto n="notificacion" tam={15} />Recordar que el plan vence</div>
+          <div style={{ color: 'var(--df-text-muted)', fontSize: 12.5, marginTop: 2 }}>
+            {cuentas.length ? `${cuentas.length} cuenta${cuentas.length === 1 ? '' : 's'}: ${cuentas.slice(0, 4).map((a) => a.tienda).join(', ')}${cuentas.length > 4 ? '…' : ''}` : 'Ninguna cuenta en este grupo.'}
+          </div>
+        </div>
+        <div style={{ width: 230 }}>
+          <Dropdown value={grupo} onChange={(v) => { setGrupo(v); setMsg(null); }} options={GRUPOS_VENCE.map((x) => ({ value: x.id, label: x.label }))} />
+        </div>
+        <button onClick={() => void enviar()} disabled={!cuentas.length || enviando} className="df-btn-primary"
+          style={{ background: cuentas.length ? 'var(--df-brand)' : 'var(--df-surface-2)', color: cuentas.length ? '#fff' : 'var(--df-text-muted)', border: 'none', borderRadius: 8, padding: '10px 16px', fontFamily: 'inherit', fontWeight: 600, fontSize: 13.5, cursor: cuentas.length && !enviando ? 'pointer' : 'not-allowed', opacity: enviando ? 0.7 : 1 }}>
+          {enviando ? 'Enviando…' : `Enviar recordatorio${cuentas.length ? ` (${cuentas.length})` : ''}`}
+        </button>
+      </div>
+      {msg && <div style={{ marginTop: 10, fontSize: 13, color: msg.ok ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)' }}>{msg.ok ? '✓ ' : ''}{msg.texto}</div>}
     </div>
   );
 }

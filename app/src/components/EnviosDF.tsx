@@ -100,9 +100,6 @@ export function EnviosDFCard({ origenAbierto = false, irBilletera }: { origenAbi
                 </div>
               ))}
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>
-              Servicio de guía: <b>{fmt(e.tarifas.propio)}</b> por guía de tus productos y <b>{fmt(e.tarifas.dealshop)}</b> en DealShop, más el valor del envío. Sin claves ni mensualidad.
-            </div>
             <div>
               <button onClick={() => setTerminos(true)} disabled={!e.disponible} className="df-btn-primary"
                 style={{ ...btn, border: 'none', background: e.disponible ? 'var(--df-brand)' : 'var(--df-surface-2)', color: e.disponible ? '#fff' : 'var(--df-text-muted)', cursor: e.disponible ? 'pointer' : 'not-allowed' }}>

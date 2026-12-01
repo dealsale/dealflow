@@ -250,25 +250,60 @@ export function correoPagoPlan(storeId: string, plan: string, vence: string): vo
   } catch (e) { console.warn('[correo] pago', e); }
 }
 
+const hoyBogota = () => new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
+/** Días que le quedan al plan (0 = vence hoy, negativo = ya venció). */
+const diasParaVencer = (planVence: string) => Math.round((new Date(planVence.slice(0, 10) + 'T12:00:00Z').getTime() - new Date(hoyBogota() + 'T12:00:00Z').getTime()) / 86400_000);
+const tituloVence = (dias: number) => (dias > 1 ? `Tu plan vence en ${dias} días` : dias === 1 ? 'Tu plan vence mañana' : dias === 0 ? 'Tu plan vence hoy' : 'Tu plan venció');
+function correoVence(s: { id: string; nombre: string; correo: string; plan: string; plan_vence: string }, dias: number) {
+  const titulo = tituloVence(dias);
+  return enviarCorreo({
+    para: s.correo, tipo: 'vence', storeId: s.id, asunto: `${titulo} · DealFlow`,
+    html: plantillaCorreo(`⏰ ${titulo}`, [
+      `Hola <b>${esc(s.nombre)}</b>, tu plan <b>${esc(s.plan)}</b> ${dias >= 0 ? `vence el <b>${esc(s.plan_vence)}</b>` : `venció el <b>${esc(s.plan_vence)}</b> y tu asistente está en pausa`}.`,
+      'Renuévalo para que tu asistente siga vendiendo sin interrupciones.',
+    ], { texto: 'Renovar mi plan', url: APP_URL }),
+  });
+}
+
 /** Una vez al día: aviso 3 días antes de vencer y el día que vence. */
 function revisarVencimientos(): void {
   if (!proveedorCorreo()) return;
-  const hoy = new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10); // Bogotá
   const filas = db.prepare("SELECT id, nombre, correo, plan, plan_vence, aviso_vence FROM stores WHERE activa = 1 AND inicial_pagado = 1 AND plan_vence IS NOT NULL AND plan_vence != ''").all() as { id: string; nombre: string; correo: string; plan: string; plan_vence: string; aviso_vence: string }[];
   for (const s of filas) {
-    const dias = Math.round((new Date(s.plan_vence + 'T12:00:00Z').getTime() - new Date(hoy + 'T12:00:00Z').getTime()) / 86400_000);
+    const dias = diasParaVencer(s.plan_vence);
     const marca = dias === 3 ? `${s.plan_vence}:3` : dias === 0 ? `${s.plan_vence}:0` : dias === -1 ? `${s.plan_vence}:-1` : '';
     if (!marca || s.aviso_vence === marca) continue;
     db.prepare('UPDATE stores SET aviso_vence = ? WHERE id = ?').run(marca, s.id);
-    const titulo = dias > 0 ? `Tu plan vence en ${dias} días` : dias === 0 ? 'Tu plan vence hoy' : 'Tu plan venció';
-    void enviarCorreo({
-      para: s.correo, tipo: 'vence', storeId: s.id, asunto: `${titulo} · DealFlow`,
-      html: plantillaCorreo(`⏰ ${titulo}`, [
-        `Hola <b>${esc(s.nombre)}</b>, tu plan <b>${esc(s.plan)}</b> ${dias >= 0 ? `vence el <b>${esc(s.plan_vence)}</b>` : `venció el <b>${esc(s.plan_vence)}</b> y tu asistente está en pausa`}.`,
-        'Renuévalo para que tu asistente siga vendiendo sin interrupciones.',
-      ], { texto: 'Renovar mi plan', url: APP_URL }),
-    });
+    void correoVence(s, dias);
   }
+}
+
+try { db.exec("ALTER TABLE stores ADD COLUMN recordatorio_at TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
+/**
+ * Recordatorio a mano (botón en Cuentas): a cada tienda elegida le llega el correo «Tu plan vence…»,
+ * una notificación al celular del dueño (si la activó) y un aviso en su registro. Para no molestar,
+ * a una misma tienda no se le repite antes de 12 horas.
+ */
+export async function recordarVencimientos(ids: string[], quien: string, verOcultas: boolean) {
+  const res = { enviados: 0, correos: 0, correoListo: !!proveedorCorreo(), repetidas: [] as string[], sinPlan: 0 };
+  const { registrarLog } = await import('./db.js');
+  for (const id of [...new Set(ids.map(String))].slice(0, 1000)) {
+    const s = db.prepare('SELECT id, nombre, correo, plan, plan_vence, inicial_pagado, oculta, recordatorio_at FROM stores WHERE id = ?').get(id) as
+      | { id: string; nombre: string; correo: string; plan: string; plan_vence: string | null; inicial_pagado: number; oculta: number; recordatorio_at: string }
+      | undefined;
+    if (!s || (!verOcultas && Number(s.oculta))) continue;
+    if (!Number(s.inicial_pagado) || !s.plan_vence) { res.sinPlan++; continue; }
+    if (s.recordatorio_at && Date.now() - Date.parse(s.recordatorio_at.replace(' ', 'T') + 'Z') < 12 * 3600_000) { res.repetidas.push(s.nombre); continue; }
+    db.prepare("UPDATE stores SET recordatorio_at = datetime('now') WHERE id = ?").run(id);
+    const dias = diasParaVencer(s.plan_vence);
+    const titulo = tituloVence(dias);
+    if (res.correoListo && s.correo) { const r = await correoVence({ ...s, plan_vence: s.plan_vence }, dias); if (r.ok) res.correos++; }
+    void import('./push.js').then((p) => p.enviarPush(id, 'dueno', `${titulo} ⏰`, 'Renuévalo para que tu asistente siga vendiendo sin interrupciones.', { url: '/' })).catch(() => {});
+    registrarLog(id, 'warn', 'plan', `${titulo} (${s.plan_vence}). Renuévalo para que tu asistente siga vendiendo sin interrupciones.`);
+    res.enviados++;
+  }
+  console.log(`[correo] recordatorio de vencimiento (${quien}): ${res.enviados} tiendas, ${res.correos} correos, ${res.repetidas.length} repetidas`);
+  return res;
 }
 
 let iniciado = false;

@@ -16,7 +16,7 @@ export function normGeo(s: string): string {
 /** Nombre de uso diario → nombre oficial de la lista (el que tienen Effi/Dropi suele ser el corto). */
 const ALIAS_CIUDAD: Record<string, string> = {
   cartagena: 'cartagena de indias', cucuta: 'san jose de cucuta', tumaco: 'san andres de tumaco', mompos: 'santa cruz de mompox', mompox: 'santa cruz de mompox',
-  'santa marta': 'santa marta', 'san andres': 'san andres', lorica: 'santa cruz de lorica', 'el carmen': 'el carmen de bolivar', guadalajara: 'guadalajara de buga', buga: 'guadalajara de buga',
+  codazzi: 'agustin codazzi', 'santa marta': 'santa marta', 'san andres': 'san andres', lorica: 'santa cruz de lorica', 'el carmen': 'el carmen de bolivar', guadalajara: 'guadalajara de buga', buga: 'guadalajara de buga',
 };
 /** ¿Es el mismo municipio? Nombre exacto (sin tildes ni signos) o su nombre corto/oficial (Cartagena = Cartagena de Indias). */
 export function mismaCiudad(a: string, b: string): boolean {

@@ -134,7 +134,8 @@ function aplicarSnapshot(snap: Snapshot, storeId: string, _plantillaId: string) 
   const negAct = (actual.negocio || {}) as Record<string, string>;
   const estilo = {
     ...actual,
-    ...Object.fromEntries(Object.entries(tpl).filter(([k]) => k !== 'negocio')),
+    // El seguimiento personalizado (y sus archivos) es de cada tienda: la plantilla no lo toca.
+    ...Object.fromEntries(Object.entries(tpl).filter(([k]) => k !== 'negocio' && k !== 'seguimiento')),
     negocio: { ...negAct, ...(negTpl.envios ? { envios: negTpl.envios } : {}), ...(negTpl.cambios ? { cambios: negTpl.cambios } : {}) },
   };
   db.prepare(

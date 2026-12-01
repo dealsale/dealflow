@@ -463,7 +463,6 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'whatsapp' && <WhatsAppSection df={df} />}
           {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
           {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
-        {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
           {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
           {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
           {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
@@ -523,6 +522,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isVendedor && df.section === 'whatsapp' && <WhatsAppSection df={df} />}
         {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
         {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
+        {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
         {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
         {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}

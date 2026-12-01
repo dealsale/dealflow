@@ -361,7 +361,21 @@ export interface EstiloAsistente {
   negocio?: { envios?: string; pagos?: string; cambios?: string; horario?: string; ubicacion?: string; extra?: string };
   faqs?: { pregunta: string; respuesta: string }[];
   humano?: { activo?: boolean; cuando?: string; mensaje?: string };
+  /** Mensajes de actividad personalizados (si no, van los automáticos de 5 min, 30 min y 1 h). */
+  seguimiento?: ConfigSeguimiento;
 }
+export interface PasoSeguimiento {
+  id: string;
+  cuando: 'silencio' | 'inicio' | 'accion';
+  accion?: 'fotos' | 'precio' | 'datos';
+  espera: number;
+  unidad: 'min' | 'h';
+  contenido: 'ia' | 'texto';
+  texto?: string;
+  guia?: string;
+  media?: { url: string; mime: string; nombre: string } | null;
+}
+export interface ConfigSeguimiento { personalizado?: boolean; pasos?: PasoSeguimiento[] }
 export const apiPutAssistant = (b: { instrucciones: string; reglas: string[]; nombre?: string; seguimientoActivo?: boolean; estilo?: EstiloAsistente }) => req<{ ok: true }>('/api/assistant', 'PUT', b);
 
 export interface ApiOrder {
@@ -1120,6 +1134,8 @@ export const apiCorreoPrueba = () => req<{ ok: true; para: string }>('/api/corre
 export interface EstadoCorreo { proveedor: '' | 'resend' | 'smtp'; configurado: boolean; desde: string; responderA: string; host: string; ultimos24h: number; errores24h: number; ultimos: { para: string; asunto: string; estado: string; error: string; created_at: string }[] }
 export const apiAdminCorreo = () => req<EstadoCorreo>('/api/admin/correo', 'GET');
 export const apiAdminCorreoPrueba = (para: string) => req<{ ok: true }>('/api/admin/correo/prueba', 'POST', { para });
+export interface ResultadoRecordatorio { enviados: number; correos: number; correoListo: boolean; repetidas: string[]; sinPlan: number }
+export const apiRecordarVencimiento = (storeIds: string[]) => req<ResultadoRecordatorio>('/api/admin/recordar-vencimiento', 'POST', { storeIds });
 
 // ── Conversión por anuncio ──
 export interface ConversionAnuncio {

@@ -4345,6 +4345,14 @@ api.post('/admin/correo/prueba', requireAuth, requireSuperAdmin, async (req, res
   res.json({ ok: true });
 });
 
+// Recordar a las tiendas elegidas que su plan vence (correo + notificación al dueño + aviso en su registro).
+api.post('/admin/recordar-vencimiento', requireAuth, requireAdmin, async (req, res) => {
+  const ids = Array.isArray(req.body?.storeIds) ? (req.body.storeIds as unknown[]).map(String).filter(Boolean) : [];
+  if (!ids.length) return res.status(400).json({ error: 'No hay cuentas para recordarles.' });
+  const c = await import('./correo.js');
+  res.json(await c.recordarVencimientos(ids, req.user!.nombre || req.user!.email, req.user!.role === 'SUPERADMIN'));
+});
+
 api.get('/admin/seguridad', requireAuth, requireSuperAdmin, (_req, res) => {
   res.json({ estado: estadoSeguridad(), accesos: listarAccesos(200) });
 });

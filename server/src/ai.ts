@@ -339,7 +339,7 @@ function personalizacionDirectiva(estiloRaw?: string): string {
  * no hay IA o falla (el llamador usa un texto de respaldo). `nivel` marca la
  * urgencia: 1 ≈ 5 min, 2 ≈ 30 min, 3 ≈ 1 h sin respuesta.
  */
-export async function generarSeguimientoIA(storeId: string, leadId: string, nivel: number): Promise<string> {
+export async function generarSeguimientoIA(storeId: string, leadId: string, nivel: number, personal?: { minutos: number; guia?: string }): Promise<string> {
   const ia = resolverTexto(storeId);
   if (!ia) return '';
   const assistant = db.prepare('SELECT instrucciones, nombre, estilo FROM assistants WHERE store_id = ?').get(storeId) as { instrucciones: string; nombre: string; estilo: string } | undefined;
@@ -355,7 +355,10 @@ export async function generarSeguimientoIA(storeId: string, leadId: string, nive
     .filter((m) => m.content);
   if (!historia.length) return '';
 
-  const urgencia = nivel <= 1
+  const tiempo = personal ? (personal.minutos >= 60 ? `${String(Math.round(personal.minutos / 6) / 10).replace('.', ',')} hora(s)` : `${personal.minutos} minutos`) : '';
+  const urgencia = personal
+    ? `Lleva unos ${tiempo} sin responder. ${personal.guia ? `INDICACIÓN DE LA TIENDA PARA ESTE MENSAJE (cúmplela, sin inventar datos): ${personal.guia}` : 'Retómalo con un mensaje breve y útil sobre lo que estaban hablando e invítalo a continuar, sin presionar.'}`
+    : nivel <= 1
     ? 'Lleva unos 5 minutos sin responder. Escríbele algo breve y cálido para saber si sigue ahí y ofrecerle ayuda con lo que estaban viendo.'
     : nivel === 2
       ? 'Lleva ~30 minutos sin responder. Retómalo con un mensaje breve que aporte valor (resuelve la posible duda o recuérdale el beneficio del producto que le interesaba) e invítalo a continuar.'
