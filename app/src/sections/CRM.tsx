@@ -550,7 +550,7 @@ export function CRM({ df }: { df: DealFlowState }) {
               <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--df-text-muted)', letterSpacing: '.05em', textTransform: 'uppercase', marginBottom: 8 }}>Acciones rápidas</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                 <button
-                  onClick={() => { df.setOrderQuery(chat.tel); df.go('pedidos'); }}
+                  onClick={() => df.verPedidosDeCliente(chat.tel, chat.nombre)}
                   style={btnOpcion}
                 >
                   <IconoColor color="#60A5FA"><Icono nombre="paquete" tam={16} /></IconoColor>Ver pedidos de este cliente

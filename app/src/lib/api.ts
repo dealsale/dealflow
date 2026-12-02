@@ -588,10 +588,13 @@ export interface PropuestaPedido {
   items: { qty: number; nombre: string; precio: number; productId?: string; variantId?: string; label?: string }[]; total: number;
 }
 export interface PedidoReciente {
+  /** Pedido del último resumen del chat que todavía no se ha creado (se crea con un «Sí»). */
+  porCrear?: PropuestaPedido | null;
   resumen: { texto: string; fecha: string } | null;
   pedido: { rowId: string; id: string; estado: string; confirmacion: string; total: number; cliente: string; tel: string; ciudad: string; departamento: string; direccion: string; guia: string; fecha: string; items: { qty: number; nombre: string; precio: number }[] } | null;
 }
 export const apiPedidoReciente = (leadId: string) => req<PedidoReciente>(`/api/leads/${encodeURIComponent(leadId)}/pedido-reciente`, 'GET');
+export const apiCrearDesdeResumen = (leadId: string) => req<{ ok: true; id: string; rowId: string }>(`/api/leads/${encodeURIComponent(leadId)}/crear-desde-resumen`, 'POST');
 export const apiConfirmarPedidoChat = (rowId: string, avisar = true) => req<{ ok: true; yaEstaba: boolean }>(`/api/orders/${encodeURIComponent(rowId)}/confirmar-chat`, 'POST', { avisar });
 export const apiExtraerPedido = (leadId: string) =>
   req<{ propuesta: PropuestaPedido | null; ordenExistente: { rowId: string; id: string } | null }>(`/api/leads/${leadId}/extraer-pedido`, 'POST');

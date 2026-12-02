@@ -4,7 +4,7 @@ import type { DealFlowState } from '../hooks/useDealFlowState';
 import { Combobox } from './Combobox';
 import { DEPARTAMENTOS_CO, ciudadesDeDepto } from '../data/colombia';
 import { fmt } from '../lib/format';
-import { ItemsPedido, filaDesdeItem, filaVacia, itemsDeFilas, totalFilas, validarFilas, type FilaItem } from './ItemsPedido';
+import { ItemsPedido, repartirTotal, filaDesdeItem, filaVacia, itemsDeFilas, totalFilas, validarFilas, type FilaItem } from './ItemsPedido';
 
 /**
  * Revisa y COMPLETA un pedido existente con los datos leídos del chat (IA + el
@@ -37,7 +37,8 @@ export function CompletarPedidoModal({ df }: { df: DealFlowState }) {
     setNota('');
     setEnvio('');
     setTotalManual(p.total ? String(p.total) : '');
-    setFilas(p.items?.length ? p.items.map((it) => filaDesdeItem(it, df.products)) : [filaVacia()]);
+    // El total del chat se reparte entre los productos (no el precio unitario del catálogo).
+    setFilas(p.items?.length ? repartirTotal(p.items, p.total || 0).map((it) => filaDesdeItem(it, df.products)) : [filaVacia()]);
     setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datos]);
@@ -80,6 +81,28 @@ export function CompletarPedidoModal({ df }: { df: DealFlowState }) {
 
         <div style={{ overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Resumen más reciente del chat + su pedido, con el botón para confirmarlo. */}
+          {rec && !datos && rec.porCrear && (
+            <div style={{ border: '1.5px solid color-mix(in srgb, #34D399 55%, var(--df-border))', background: 'color-mix(in srgb, #34D399 7%, var(--df-surface))', borderRadius: 12, padding: 14, display: 'grid', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--df-text-muted)' }}><IconoColor color="#34D399"><Icono nombre="carrito" tam={14} /></IconoColor>Pedido del último resumen (aún no creado)</div>
+              <div style={{ fontSize: 13.5, display: 'grid', gap: 3 }}>
+                {rec.porCrear.items.map((it, i) => <span key={i}>{it.qty}× {it.nombre} <span style={{ color: 'var(--df-text-muted)' }}>· {fmt(it.precio)} c/u</span></span>)}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>{rec.porCrear.cliente}{rec.porCrear.tel ? ` · ${rec.porCrear.tel}` : ''} · {[rec.porCrear.direccion, rec.porCrear.ciudad, rec.porCrear.departamento].filter(Boolean).join(', ')}</div>
+              <div style={{ fontSize: 15 }}>Total: <b>{fmt(rec.porCrear.total)}</b></div>
+              <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>¿Crear este pedido?</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button onClick={() => void df.crearDesdeResumen()} disabled={df.creandoResumen} className="df-btn-primary"
+                  style={{ background: 'var(--df-brand)', color: '#fff', border: 'none', borderRadius: 10, padding: '11px 18px', fontFamily: 'inherit', fontWeight: 800, fontSize: 14, cursor: df.creandoResumen ? 'wait' : 'pointer' }}>
+                  {df.creandoResumen ? 'Creando…' : 'Sí, crear pedido'}
+                </button>
+                <button onClick={df.cerrarCompletarPedido} disabled={df.creandoResumen}
+                  style={{ background: 'transparent', color: 'var(--df-text-secondary)', border: '1px solid var(--df-border)', borderRadius: 10, padding: '11px 16px', fontFamily: 'inherit', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>
+                  No
+                </button>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--df-text-faint)' }}>Se crea con estos datos y queda confirmado, como si el cliente hubiera dicho «Sí»: se le avisa por WhatsApp y sale a despacho.</div>
+            </div>
+          )}
           {rec && !datos && (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>

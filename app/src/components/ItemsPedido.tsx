@@ -3,6 +3,26 @@ import { Dropdown } from './Dropdown';
 import { fmt } from '../lib/format';
 
 /**
+ * Reparte el TOTAL acordado en el chat entre los productos (en proporción a su precio de catálogo),
+ * para que el pedido quede con lo que de verdad se cobró (promos tipo «2 por $99.900») y no con la
+ * suma de precios unitarios. Si el total ya cuadra o no hay total, no cambia nada.
+ */
+export function repartirTotal<T extends { qty: number; precio: number }>(items: T[], total: number): T[] {
+  const qty = (it: T) => Math.max(1, Math.round(Number(it.qty) || 1));
+  const suma = items.reduce((a, it) => a + qty(it) * Math.max(0, it.precio || 0), 0);
+  if (!items.length || !(total > 0) || suma === total) return items;
+  const pesos = items.map((it) => (suma > 0 ? qty(it) * Math.max(0, it.precio || 0) : qty(it)));
+  const totalPesos = pesos.reduce((a, b) => a + b, 0) || 1;
+  let usado = 0;
+  return items.map((it, i) => {
+    if (i === items.length - 1) return { ...it, precio: Math.max(0, Math.round((total - usado) / qty(it))) };
+    const unit = Math.round((total * pesos[i]) / totalPesos / qty(it));
+    usado += unit * qty(it);
+    return { ...it, precio: unit };
+  });
+}
+
+/**
  * Filas de productos de un pedido con SELECTOR (producto + variantes), compartidas
  * por crear, editar y completar pedido. Así el nombre del ítem siempre sale del
  * catálogo ("Producto (Talla · Color)") y casa con Effi/Dropi al despachar.

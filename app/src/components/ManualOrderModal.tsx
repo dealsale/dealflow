@@ -5,6 +5,7 @@ import { Dropdown } from './Dropdown';
 import { Combobox } from './Combobox';
 import { DEPARTAMENTOS_CO, ciudadesDeDepto } from '../data/colombia';
 import { fmt } from '../lib/format';
+import { repartirTotal } from './ItemsPedido';
 
 interface Fila {
   productId: string;
@@ -45,6 +46,8 @@ export function ManualOrderModal({ df, open, onClose, prefill }: { df: DealFlowS
   const [envio, setEnvio] = useState('');
   const [filas, setFilas] = useState<Fila[]>([{ productId: '', opciones: {}, qty: 1, precio: 0 }]);
   const [error, setError] = useState('');
+  // Total acordado en el chat (ya repartido entre los productos): se respeta exacto al guardar.
+  const [totalChat, setTotalChat] = useState(0);
 
   // El modal vive montado siempre (para poder abrirlo desde el Inbox con el
   // cliente ya puesto): cada vez que se abre, arranca limpio con el prefill.
@@ -55,6 +58,7 @@ export function ManualOrderModal({ df, open, onClose, prefill }: { df: DealFlowS
       setDepartamento(''); setCiudad(''); setDireccion(''); setNota(''); setEnvio('');
       setFilas([{ productId: '', opciones: {}, qty: 1, precio: 0 }]);
       setError('');
+      setTotalChat(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -85,7 +89,12 @@ export function ManualOrderModal({ df, open, onClose, prefill }: { df: DealFlowS
       }
       nuevas.push({ productId: String(p.id), opciones, qty: Math.max(1, it.qty || 1), precio: it.precio > 0 ? it.precio : p.precio });
     }
-    setFilas((fs) => (fs.some((f) => f.productId) || !nuevas.length ? fs : nuevas));
+    // El total del chat se reparte entre los productos (no el precio unitario del catálogo).
+    // Solo si todos los productos se reconocieron: si falta alguno, el total no se puede repartir bien.
+    const totalDelChat = Number(prefill.total) || 0;
+    const repartidas = totalDelChat > 0 && !sinCatalogo.length ? repartirTotal(nuevas, totalDelChat) : nuevas;
+    setFilas((fs) => (fs.some((f) => f.productId) || !repartidas.length ? fs : repartidas));
+    if (repartidas !== nuevas) setTotalChat(totalDelChat);
     if (sinCatalogo.length) setNota((v) => v || `Del chat (revisar): ${sinCatalogo.join(', ')}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, prefill?.desdeChat]);
@@ -113,7 +122,9 @@ export function ManualOrderModal({ df, open, onClose, prefill }: { df: DealFlowS
     [filas],
   );
   const envioNum = Math.max(0, parseInt(envio.replace(/[^0-9]/g, ''), 10) || 0);
-  const total = totalItems + envioNum;
+  // Con el total del chat: si solo difiere por el redondeo del reparto (unos pesos), se respeta exacto.
+  const unidades = filas.reduce((a, f) => a + (f.productId ? Math.max(1, f.qty) : 0), 0);
+  const total = totalChat > 0 && Math.abs(totalItems - totalChat) < Math.max(1, unidades) ? totalChat + envioNum : totalItems + envioNum;
 
   if (!open) return null;
 

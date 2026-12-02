@@ -20,7 +20,7 @@ const modoPara = (ancho: number): Modo => (ancho >= 920 ? 'tabla' : 'tarjetas');
 const celda: CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
 export function Pedidos({ df }: { df: DealFlowState }) {
-  const fp = useFiltrosPedidos(df.allOrders, df.orderQuery);
+  const fp = useFiltrosPedidos(df.allOrders, df.orderQuery, df.limpiarFiltrosPedidosN);
   const [trayendo, setTrayendo] = useState(false);
   const [abierto, setAbierto] = useState(false);
   const n = fp.activos.length;

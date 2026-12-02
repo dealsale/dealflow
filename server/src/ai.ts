@@ -1160,7 +1160,7 @@ function campoResumen(txt: string, etiqueta: string): string {
  * pedido" que envió la IA, para cuando el cliente confirma pero la IA no puso
  * el marcador ##PEDIDO##. Devuelve el "inner" listo para crearPedido, o ''.
  */
-function pedidoDesdeResumen(leadId: string): string {
+export function pedidoDesdeResumen(leadId: string): string {
   // Miramos bastante atrás: si el bot re-preguntó "¿confirmas?" varias veces, el
   // "Resumen de tu pedido" real pudo quedar varios mensajes atrás.
   // También la plantilla de confirmación que envió una persona desde el chat ("Pediste: … Dirección: …").
@@ -1202,6 +1202,26 @@ function pedidoDesdeResumen(leadId: string): string {
   const telefono = (campoResumen(resumen, '(?:Celular|Tel[eé]fono|Phone)').match(/\d/g) || []).join('');
   console.log(`[ia] pedido tomado del resumen (la IA no puso el marcador) para lead ${leadId}`);
   return ` cliente="${cliente}"; telefono="${telefono}"; departamento="${departamento}"; ciudad="${ciudad}"; direccion="${direccion}"; items="${items.join(', ')}"; total="${total}"`;
+}
+
+/**
+ * Reparte el TOTAL acordado en el chat entre los productos (en proporción a su precio de catálogo),
+ * para que el pedido quede con lo que de verdad se cobró y no con la suma de precios unitarios
+ * (promos tipo «2 por $99.900»). Si el total ya cuadra o no hay total, no cambia nada.
+ */
+export function repartirTotal<T extends { qty: number; precio: number }>(items: T[], total: number): T[] {
+  const qty = (it: T) => Math.max(1, Math.round(Number(it.qty) || 1));
+  const suma = items.reduce((a, it) => a + qty(it) * Math.max(0, it.precio || 0), 0);
+  if (!items.length || !(total > 0) || suma === total) return items;
+  const pesos = items.map((it) => (suma > 0 ? qty(it) * Math.max(0, it.precio || 0) : qty(it)));
+  const totalPesos = pesos.reduce((a, b) => a + b, 0) || 1;
+  let usado = 0;
+  return items.map((it, i) => {
+    if (i === items.length - 1) return { ...it, precio: Math.max(0, Math.round((total - usado) / qty(it))) };
+    const unit = Math.round((total * pesos[i]) / totalPesos / qty(it));
+    usado += unit * qty(it);
+    return { ...it, precio: unit };
+  });
 }
 
 /** Registra el pedido cuando la IA cierra la venta y le confirma al cliente. Devuelve true si lo creó. */

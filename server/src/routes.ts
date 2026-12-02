@@ -1295,8 +1295,13 @@ api.delete('/orders/:rowId', requireAuth, requireStore, requirePermiso('pedidos_
 // cliente y elige productos/variantes. No se autoenvía a WooCommerce; se despacha
 // a mano desde el detalle. Queda en estado "Nuevo".
 api.post('/orders', requireAuth, requireStore, requirePermiso('pedidos_editar'), (req, res) => {
-  const sid = req.user!.storeId!;
-  const b = req.body || {};
+  const r = crearPedidoAMano(req.user!.storeId!, req.user!.nombre, req.body || {});
+  if ('error' in r) return res.status(400).json({ error: r.error });
+  res.json({ ok: true, ...r });
+});
+
+/** Crea un pedido a mano (Pedidos, «Crear pedido para él/ella» o el «Sí» del último resumen del chat). */
+function crearPedidoAMano(sid: string, quien: string, b: Record<string, any>): { id: string; rowId: string } | { error: string } {
   const cliente = String(b.cliente || '').trim();
   type ItemIn = { qty: number; nombre: string; precio: number };
   const crudos: { qty?: unknown; nombre?: unknown; precio?: unknown }[] = Array.isArray(b.items) ? b.items : [];
@@ -1307,8 +1312,8 @@ api.post('/orders', requireAuth, requireStore, requirePermiso('pedidos_editar'),
       precio: Math.max(0, Math.round(Number(it.precio) || 0)),
     }))
     .filter((it) => it.nombre);
-  if (!cliente) return res.status(400).json({ error: 'Falta el nombre del cliente.' });
-  if (!limpios.length) return res.status(400).json({ error: 'Agrega al menos un producto al pedido.' });
+  if (!cliente) return { error: 'Falta el nombre del cliente.' };
+  if (!limpios.length) return { error: 'Agrega al menos un producto al pedido.' };
   const envio = Math.max(0, Math.round(Number(b.envio) || 0));
   const totalItems = limpios.reduce((a, it) => a + it.qty * it.precio, 0);
   const total = b.total != null && Number(b.total) > 0 ? Math.round(Number(b.total)) : totalItems + envio;
@@ -1328,7 +1333,7 @@ api.post('/orders', requireAuth, requireStore, requirePermiso('pedidos_editar'),
     .run(oid, sid, numero, cliente, String(b.ciudad || ''), String(b.tel || ''), String(b.direccion || ''), 'Nuevo', total, String(b.departamento || ''), envio, String(b.nota || ''), adLead?.ad_id || '', adLead?.ad_ref || '', leadId, origen);
   for (const it of limpios) { const ids = idsDeItem(sid, it.nombre); db.prepare('INSERT INTO order_items (id, order_id, qty, nombre, precio, product_id, variant_id) VALUES (?,?,?,?,?,?,?)').run(uid(), oid, it.qty, it.nombre, it.precio, ids.productId, ids.variantId); }
   registrarLog(sid, 'info', 'pedido', `Pedido manual DF-${numero} creado para ${cliente} (${limpios.map((i) => i.qty + 'x ' + i.nombre).join(', ')}).`);
-  trazar(sid, oid, { etapa: 'pedido', nivel: 'ok', titulo: `Pedido DF-${numero} creado a mano por ${req.user!.nombre}`, detalle: `Origen: ${origen}`, datos: { cliente, tel: b.tel, ciudad: b.ciudad, departamento: b.departamento, direccion: b.direccion, total, envio, items: limpios } });
+  trazar(sid, oid, { etapa: 'pedido', nivel: 'ok', titulo: `Pedido DF-${numero} creado a mano por ${quien}`, detalle: `Origen: ${origen}`, datos: { cliente, tel: b.tel, ciudad: b.ciudad, departamento: b.departamento, direccion: b.direccion, total, envio, items: limpios } });
   {
     const nprod = limpios.reduce((a, i) => a + i.qty, 0);
     void import('./push.js').then((p) => p.enviarPush(sid, 'pedidos', `Nuevo pedido DF-${numero} 🛒`, `${cliente} · $${total.toLocaleString('es-CO')} · ${nprod} producto${nprod === 1 ? '' : 's'}`, { url: '/' })).catch(() => {});
@@ -1339,8 +1344,8 @@ api.post('/orders', requireAuth, requireStore, requirePermiso('pedidos_editar'),
   if (b.confirmar !== false && String(b.tel || '').replace(/\D/g, '').length >= 10) {
     void import('./shopifyPedidos.js').then((m) => m.enviarConfirmacion(sid, oid)).catch(() => {});
   }
-  res.json({ ok: true, id: 'DF-' + numero, rowId: oid });
-});
+  return { id: 'DF-' + numero, rowId: oid };
+}
 
 api.post('/orders/:rowId/despachar', requireAuth, requireStore, requirePermiso('despachar'), async (req, res) => {
   // Despacho a Effi por API (Dropi tiene las suyas: /orders/:rowId/dropi/cotizar y /crear).
@@ -3896,7 +3901,10 @@ api.get('/leads/:id/pedido-reciente', requireAuth, requireStore, async (req, res
   const o = db.prepare(`SELECT * FROM orders WHERE store_id = ? AND (lead_id = ? ${d10 ? "OR replace(replace(replace(replace(tel,'+',''),' ',''),'-',''),'(','') LIKE ?" : ''})
       ORDER BY created_at DESC LIMIT 1`).get(sid, l.id, ...(d10 ? ['%' + d10] : [])) as Record<string, unknown> | undefined;
   const items = o ? db.prepare('SELECT qty, nombre, precio FROM order_items WHERE order_id = ?').all(String(o.id)) as { qty: number; nombre: string; precio: number }[] : [];
+  // El último resumen que todavía no tiene pedido (más nuevo que el último pedido del cliente): se puede crear con un «Sí».
+  const porCrear = await pedidoDelResumen(sid, l.id);
   res.json({
+    porCrear,
     resumen: resumen ? { texto: resumen.texto, fecha: resumen.created_at } : null,
     pedido: o ? {
       rowId: String(o.id), id: 'DF-' + o.numero, estado: String(o.estado || ''), confirmacion: String(o.confirmacion || ''), total: Number(o.total) || 0,
@@ -3905,6 +3913,42 @@ api.get('/leads/:id/pedido-reciente', requireAuth, requireStore, async (req, res
     } : null,
   });
 });
+/** Lee el último resumen del chat que aún no tiene pedido (sin IA), con el total repartido entre los productos. */
+async function pedidoDelResumen(sid: string, leadId: string): Promise<{ cliente: string; tel: string; departamento: string; ciudad: string; direccion: string; items: { qty: number; nombre: string; precio: number }[]; total: number } | null> {
+  const { pedidoDesdeResumen, parsearPedidoInner, repartirTotal } = await import('./ai.js');
+  const inner = pedidoDesdeResumen(leadId);
+  if (!inner) return null;
+  const p = parsearPedidoInner(sid, inner);
+  if (!p.items.length) return null;
+  const l = db.prepare('SELECT nombre, tel, wa_id FROM leads WHERE id = ?').get(leadId) as { nombre: string; tel: string; wa_id: string };
+  const telResumen = (inner.match(/telefono="([^"]*)"/)?.[1] || '').replace(/\D/g, '').slice(-10);
+  const telChat = [l.tel, l.wa_id].map((t) => String(t || '').replace(/\D/g, '').slice(-10)).find((t) => /^3\d{9}$/.test(t)) || '';
+  const items = repartirTotal(p.items.map((it) => ({ qty: it.qty, nombre: it.nombre.replace(/\s*\(única\)$/i, '').trim(), precio: it.precio })), p.total);
+  return {
+    cliente: (await import('./nombres.js')).resolverNombreCliente(leadId, p.cliente, l.nombre || ''),
+    tel: /^(3\d{9}|60\d{8})$/.test(telResumen) ? telResumen : telChat,
+    departamento: p.departamento, ciudad: p.ciudad, direccion: p.direccion,
+    items, total: p.total || items.reduce((a, it) => a + it.qty * it.precio, 0),
+  };
+}
+
+// «Sí» en «Completar pedido desde el chat»: crea el pedido del último resumen y lo deja confirmado
+// (como si el cliente hubiera dicho «Sí»): se le avisa por WhatsApp y sale a despacho.
+api.post('/leads/:id/crear-desde-resumen', requireAuth, requireStore, requirePermiso('pedidos_editar'), async (req, res) => {
+  const sid = req.user!.storeId!;
+  const l = db.prepare('SELECT id FROM leads WHERE id = ? AND store_id = ?').get(req.params.id, sid) as { id: string } | undefined;
+  if (!l) return res.status(404).json({ error: 'Chat no encontrado.' });
+  const p = await pedidoDelResumen(sid, l.id);
+  if (!p) return res.status(400).json({ error: 'No hay un resumen nuevo sin pedido en este chat (puede que el pedido ya se haya creado). Actualiza y revisa.' });
+  if (!p.ciudad && !p.direccion) return res.status(400).json({ error: 'Al resumen le faltan la ciudad y la dirección. Usa «Crear pedido para él/ella».' });
+  const quien = req.user!.nombre || req.user!.email;
+  const r = crearPedidoAMano(sid, quien, { ...p, leadId: l.id, confirmar: false });
+  if ('error' in r) return res.status(400).json({ error: r.error });
+  const { confirmarPedidoCliente } = await import('./shopifyPedidos.js');
+  await confirmarPedidoCliente(sid, r.rowId, `Creado y confirmado desde el último resumen del chat por ${quien}`, { aviso: true, titulo: `Pedido creado desde el resumen del chat y confirmado a mano (${quien})` });
+  res.json({ ok: true, ...r });
+});
+
 // Confirma a mano un pedido (como si el cliente hubiera dicho «Sí»): queda Confirmado y sale el despacho automático.
 api.post('/orders/:rowId/confirmar-chat', requireAuth, requireStore, async (req, res) => {
   const sid = req.user!.storeId!;

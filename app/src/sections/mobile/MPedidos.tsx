@@ -8,7 +8,7 @@ import { useFiltrosPedidos, PanelFiltros, ResumenFiltros, ORDENES, fechaCorta, t
 import { ESTADOS_TODOS } from '../../lib/style';
 
 export function MPedidos({ df }: { df: DealFlowState }) {
-  const fp = useFiltrosPedidos(df.allOrders, df.orderQuery);
+  const fp = useFiltrosPedidos(df.allOrders, df.orderQuery, df.limpiarFiltrosPedidosN);
   const [abierto, setAbierto] = useState(false);
   const n = fp.activos.length;
   return (

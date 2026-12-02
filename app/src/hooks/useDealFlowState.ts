@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { franjaColorChat } from '../components/ColorChat';
+import { telCoincide } from '../components/PedidosFiltros';
 import { ymdCO, msDe, hhmmCO, fmtCO } from '../lib/fechaCO';
 import type { CSSProperties } from 'react';
 import {
@@ -51,6 +52,7 @@ import { apiEffiApiEstado, type EffiApiEstado,
   type EstiloAsistente,
   apiExtraerPedido,
   apiPedidoReciente,
+  apiCrearDesdeResumen,
   apiConfirmarPedidoChat,
   apiActualizarPedido,
   apiSendLeadMedia,
@@ -699,6 +701,8 @@ function navStyle(active: boolean): CSSProperties {
 export interface PrefillPedido {
   cliente?: string; tel?: string; departamento?: string; ciudad?: string; direccion?: string;
   items?: { qty: number; nombre: string; precio: number }[];
+  /** Total acordado en el chat: se reparte entre los productos (no la suma de precios unitarios). */
+  total?: number;
   /** true mientras se lee el chat con la IA. */
   leyendo?: boolean;
   /** true si los datos se autocompletaron desde la conversación. */
@@ -880,6 +884,7 @@ export function useDealFlowState() {
   const [incomingOrder, setIncomingOrder] = useState<Order | null>(null);
   const [soundOn, setSoundOn] = useState<boolean>(snap?.soundOn ?? true);
   const [orderQuery, setOrderQuery] = useState<string>('');
+  const [limpiarFiltrosPedidosN, setLimpiarFiltrosPedidosN] = useState(0);
   const permisosRef = useRef<string[] | null>(null);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(() => {
     try {
@@ -1292,6 +1297,7 @@ export function useDealFlowState() {
           tel: cur.tel || p.tel,
           departamento: p.departamento, ciudad: p.ciudad, direccion: p.direccion,
           items: p.items,
+          total: p.total,
         };
       });
     });
@@ -1340,6 +1346,18 @@ export function useDealFlowState() {
     setConfirmandoChat(false);
     if (r.error) { toast(r.error, 'error'); return; }
     toast(r.data?.yaEstaba ? 'Ese pedido ya estaba confirmado.' : 'Pedido confirmado ✓ Ya sale a despacho.', 'ok');
+    const n = await apiPedidoReciente(completarLead);
+    if (n.data) setCompletarReciente(n.data);
+    await sincronizarPedidos();
+  }
+  const [creandoResumen, setCreandoResumen] = useState(false);
+  async function crearDesdeResumen() {
+    if (!puede('pedidos_editar')) { toast('🔒 Tu rol no puede crear pedidos.', 'error'); return; }
+    setCreandoResumen(true);
+    const r = await apiCrearDesdeResumen(completarLead);
+    setCreandoResumen(false);
+    if (r.error || !r.data) { toast(r.error || 'No se pudo crear el pedido.', 'error', 5000); return; }
+    toast(`Pedido ${r.data.id} creado y confirmado ✓ Ya sale a despacho.`, 'ok');
     const n = await apiPedidoReciente(completarLead);
     if (n.data) setCompletarReciente(n.data);
     await sincronizarPedidos();
@@ -3641,7 +3659,7 @@ export function useDealFlowState() {
     return orders
       .filter((o) => filter === 'Todos' || o.estado === filter)
       .filter(pasaFecha)
-      .filter((o) => !q || norm(o.cliente).includes(q) || norm(o.id).includes(q) || o.items.some((it) => norm(it.nombre).includes(q)))
+      .filter((o) => !q || norm(o.cliente).includes(q) || norm(o.id).includes(q) || o.items.some((it) => norm(it.nombre).includes(q)) || telCoincide(o.tel || '', q))
       .map(decorateOrder);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, filter, orderQuery, fechaFilter]);
@@ -4103,6 +4121,8 @@ export function useDealFlowState() {
     completarMsg,
     completarDatos,
     abrirCompletarPedido,
+    crearDesdeResumen,
+    creandoResumen,
     completarReciente,
     confirmarPedidoDesdeChat,
     confirmandoChat,
@@ -4222,6 +4242,16 @@ export function useDealFlowState() {
     noOrders: filteredOrders.length === 0,
     orderQuery,
     setOrderQuery,
+    limpiarFiltrosPedidosN,
+    /** «Ver pedidos de este cliente» desde el chat: busca por su celular (o su nombre) y quita los filtros. */
+    verPedidosDeCliente: (tel: string, nombre: string) => {
+      const d = String(tel || '').replace(/\D/g, '');
+      setOrderQuery(d.length >= 7 ? d.slice(-10) : String(nombre || '').trim());
+      setFilter('Todos');
+      setFechaFilter('Todas');
+      setLimpiarFiltrosPedidosN((n) => n + 1);
+      go('pedidos');
+    },
 
     hasSelectedOrder: !!sel,
     sel,

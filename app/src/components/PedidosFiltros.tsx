@@ -101,7 +101,15 @@ export const fechaCorta = (f?: string) => {
   return `${d} ${MESES[m - 1]}${String(a) === hoy.slice(0, 4) ? '' : ' ' + a}`;
 };
 
-export function useFiltrosPedidos(orders: DecoratedOrder[], query: string) {
+/** ¿El celular del pedido coincide con lo buscado? Compara los últimos 10 dígitos (con o sin +57). */
+export function telCoincide(telPedido: string, buscado: string): boolean {
+  const tel = String(telPedido || '').replace(/\D/g, '');
+  const qd = String(buscado || '').replace(/\D/g, '');
+  if (qd.length < 4 || !tel) return false;
+  return tel.includes(qd) || (qd.length >= 10 && tel.slice(-10) === qd.slice(-10));
+}
+
+export function useFiltrosPedidos(orders: DecoratedOrder[], query: string, limpiarN = 0) {
   const [f, setF] = useState<Filtros>(() => {
     try { const g = JSON.parse(localStorage.getItem(CLAVE) || 'null'); return g ? { ...VACIOS, ...g, repetidos: Array.isArray(g.repetidos) ? g.repetidos : [] } : VACIOS; } catch { return VACIOS; }
   });
@@ -109,6 +117,8 @@ export function useFiltrosPedidos(orders: DecoratedOrder[], query: string) {
   const set = (p: Partial<Filtros>) => setF((x) => ({ ...x, ...p }));
   const alternar = (k: 'estados' | 'canales', v: string) => setF((x) => ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
   const limpiar = () => setF((x) => ({ ...VACIOS, orden: x.orden }));
+  // «Ver pedidos de este cliente» desde el chat: se quitan los filtros guardados para que aparezcan todos sus pedidos.
+  useEffect(() => { if (limpiarN > 0) limpiar(); }, [limpiarN]);
 
   // Opciones que salen de los propios pedidos.
   const ciudades = useMemo(() => [...new Set(orders.map((o) => (o.ciudad || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [orders]);
@@ -143,9 +153,8 @@ export function useFiltrosPedidos(orders: DecoratedOrder[], query: string) {
       if (min && v < min) return false;
       if (max && v > max) return false;
       if (q) {
-        const tel = (o.tel || '').replace(/\D/g, '');
         const enTexto = [o.cliente, o.id, o.ciudad, o.departamento || '', o.guia || '', ...o.items.map((it) => it.nombre)].some((t) => norm(t).includes(q));
-        if (!enTexto && !(q.replace(/\D/g, '').length >= 4 && tel.includes(q.replace(/\D/g, '')))) return false;
+        if (!enTexto && !telCoincide(o.tel || '', q)) return false;
       }
       return true;
     });
