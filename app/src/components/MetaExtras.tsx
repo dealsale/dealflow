@@ -173,6 +173,12 @@ export function CapiCard() {
                 </div>
               )}
               {e.ctwa && e.ctwa.chats > 0 && e.ctwa.chatsConClic === 0 && <div style={{ fontSize: 12, color: 'var(--df-warning-mid, #b45309)' }}>Los chats de anuncios no traen el código del clic. Pasa cuando el anuncio no es de «clic a WhatsApp» (por ejemplo, un enlace wa.me en un anuncio de tráfico): esas ventas no se pueden atribuir a la campaña.</div>}
+              {e.ctwa && (e.ctwa.enEspera || 0) > 0 && (
+                <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, lineHeight: 1.5, background: 'var(--df-warning-subtle, #fff7e6)', border: '1px solid var(--df-warning-mid, #d97706)', borderRadius: 8, padding: '8px 10px' }}>
+                  <Icono nombre="reloj" tam={15} color="var(--df-warning-mid, #b45309)" />
+                  <span><b>{e.ctwa.enEspera} venta(s) en espera.</b> Meta todavía no habilita a DealFlow para reportar ventas a las campañas de clic a WhatsApp. No tienes que hacer nada: tus ventas sí llegan a tu píxel (paso 1) y estas se envían solas apenas Meta lo habilite.</span>
+                </div>
+              )}
               {e.ctwa && e.ctwa.errores > 0 && <div style={{ fontSize: 12, color: 'var(--df-danger)' }}>{e.ctwa.errores} venta(s) con error. Último: {e.ctwa.ultimoError}</div>}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 {!mensajeria && <button onClick={() => void activarCtwa()} style={btnP}>{e.datasetId ? 'Activar' : 'Buscar mi conjunto de datos y activar'}</button>}
@@ -201,9 +207,9 @@ export function CapiCard() {
           <div style={{ border: '1px solid var(--df-border)', borderRadius: 9, maxHeight: 220, overflowY: 'auto' }}>
             {e.ultimos.map((u, i) => (
               <div key={i} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 12, padding: '6px 10px', borderTop: i ? '1px solid var(--df-border)' : 'none' }}>
-                <Icono nombre={u.estado === 'enviado' ? 'ok' : 'alerta'} tam={14} color={u.estado === 'enviado' ? 'var(--df-success)' : '#B45309'} />
+                <Icono nombre={u.estado === 'enviado' ? 'ok' : u.estado === 'bloqueado' ? 'reloj' : 'alerta'} tam={14} color={u.estado === 'enviado' ? 'var(--df-success)' : u.estado === 'bloqueado' ? 'var(--df-text-muted)' : '#B45309'} />
                 <b>{u.evento === 'Purchase' ? `Compra ${fmt(u.valor)}` : 'Chat calificado'}</b>
-                <span style={{ color: 'var(--df-text-muted)' }}>{u.canal} · mensajería</span>
+                <span style={{ color: 'var(--df-text-muted)' }}>{u.canal} · mensajería{u.estado === 'bloqueado' ? ' · en espera' : ''}</span>
                 <span style={{ color: 'var(--df-text-faint)', marginLeft: 'auto' }}>{hora(u.created_at)}</span>
                 {u.error && <span style={{ color: 'var(--df-danger)', flexBasis: '100%' }}>{u.error}</span>}
               </div>

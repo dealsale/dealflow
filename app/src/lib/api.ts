@@ -1186,7 +1186,7 @@ export interface EstadoCapi {
   /** Píxel al que van las ventas por chat (WhatsApp, Messenger, Instagram) y el que de verdad se usa (con token). */
   pixelVentas: string; pixelActivo: string; ventasChat30: number; valorChat30: number; erroresChat30: number;
   /** Clic a WhatsApp, últimos 7 días: chats de anuncios, cuántos traen el id del clic, ventas de esos chats y envíos a Meta. */
-  ctwa?: { chats: number; chatsConClic: number; ventasDeAnuncio: number; enviadas: number; errores: number; ultimoError: string };
+  ctwa?: { chats: number; chatsConClic: number; ventasDeAnuncio: number; enviadas: number; errores: number; enEspera?: number; ultimoError: string };
   activoManual?: boolean;
   ultimos: { evento: string; valor: number; canal: string; estado: string; error: string; created_at: string }[];
 }

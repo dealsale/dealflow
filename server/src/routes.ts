@@ -4164,7 +4164,7 @@ api.post('/meta/capi/detectar', requireAuth, requireStore, requireOwner, async (
 });
 api.post('/meta/capi/enviar', requireAuth, requireStore, requireOwner, async (req, res) => {
   const c = await import('./metaCapi.js');
-  const n = await c.procesarCapi(req.user!.storeId!);
+  const n = await c.procesarCapi(req.user!.storeId!, true);
   res.json({ ...(await c.estadoCapiCompleto(req.user!.storeId!)), enviados: n });
 });
 

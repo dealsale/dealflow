@@ -107,16 +107,41 @@ function usuarioDe(storeId: string, lead: { wa_id: string; canal: string; ad_ref
   return null;
 }
 
+/**
+ * Meta responde #270 («apps with development access level») cuando la APP de Meta con la que se
+ * hizo el token todavía no tiene el acceso a la API de anuncios aprobado. No es culpa de la tienda
+ * ni se arregla reintentando: el evento queda «en espera» (sin mostrarle el error en inglés) y la
+ * tienda no se vuelve a intentar en unas horas. Cuando Meta lo habilite, sale solo.
+ */
+const esBloqueoApp = (code: unknown, msg: string) => Number(code) === 270 || /development access level/i.test(msg);
+const PAUSA_BLOQUEO_MS = 6 * 3600_000;
+const pausaBloqueo = new Map<string, number>();
+try {
+  db.exec("UPDATE capi_eventos SET estado = 'bloqueado', error = '' WHERE estado = 'error' AND (error LIKE '%(#270)%' OR error LIKE '%development access level%')");
+} catch { /* tabla nueva */ }
+
+/** Accesos con los que se puede enviar, en orden: si uno lo rechaza Meta por la app (#270), se prueba el siguiente. */
+async function accesosPara(storeId: string, cfg: CfgCapi, e: Evento): Promise<string[]> {
+  const lista = e.canal === 'whatsapp' ? [waDe(storeId).token] : [tokenPagina(storeId, e.pageId || '')];
+  // El token que la tienda generó en el Administrador de eventos para ese conjunto de datos (si lo puso como píxel).
+  try { const { tokenDePixel } = await import('./metaPixelWeb.js'); lista.push(tokenDePixel(storeId, cfg.datasetId)); } catch { /* sin píxel */ }
+  lista.push(tokenAds(storeId));
+  return [...new Set(lista.filter(Boolean))];
+}
+
 async function enviar(storeId: string, cfg: CfgCapi, evs: Evento[]): Promise<void> {
   if (!evs.length) return;
   // WhatsApp con el token de WhatsApp; Messenger con el de la página; si no, el de anuncios.
-  const grupos = new Map<string, Evento[]>();
+  const grupos = new Map<string, { toks: string[]; lista: Evento[] }>();
   for (const e of evs) {
-    const tok = (e.canal === 'whatsapp' ? waDe(storeId).token : tokenPagina(storeId, e.pageId || '')) || tokenAds(storeId);
-    if (!tok) { anotar(storeId, e, 'error', 'No hay un acceso de Meta para enviar el evento.'); continue; }
-    grupos.set(tok, [...(grupos.get(tok) || []), e]);
+    const toks = await accesosPara(storeId, cfg, e);
+    if (!toks.length) { anotar(storeId, e, 'error', 'No hay un acceso de Meta para enviar el evento.'); continue; }
+    const k = toks.join('|');
+    const g = grupos.get(k) || { toks, lista: [] };
+    g.lista.push(e);
+    grupos.set(k, g);
   }
-  for (const [tok, lista] of grupos) {
+  for (const { toks, lista } of grupos.values()) {
     for (let i = 0; i < lista.length; i += 50) {
       const parte = lista.slice(i, i + 50);
       const body = {
@@ -133,14 +158,27 @@ async function enviar(storeId: string, cfg: CfgCapi, evs: Evento[]): Promise<voi
         partner_agent: 'dealflow',
       };
       try {
-        const r = await fetch(`${GRAPH}/${cfg.datasetId}/events`, {
-          method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
-        });
-        const b = (await r.json().catch(() => ({}))) as { events_received?: number; error?: { message?: string; error_user_msg?: string } };
-        const err = r.ok ? '' : b.error?.error_user_msg || b.error?.message || `Meta respondió ${r.status}.`;
+        let err = '';
+        let bloqueo = false;
+        for (const tok of toks) {
+          const r = await fetch(`${GRAPH}/${cfg.datasetId}/events`, {
+            method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
+          });
+          const b = (await r.json().catch(() => ({}))) as { events_received?: number; error?: { code?: number; message?: string; error_user_msg?: string } };
+          err = r.ok ? '' : b.error?.error_user_msg || b.error?.message || `Meta respondió ${r.status}.`;
+          bloqueo = !r.ok && esBloqueoApp(b.error?.code, err);
+          if (!bloqueo) break; // salió, o falló por otra cosa: no tiene sentido probar otro acceso
+        }
+        if (bloqueo) {
+          for (const e of parte) anotar(storeId, e, 'bloqueado', '');
+          if (!pausaBloqueo.has(storeId)) registrarLog(storeId, 'info', 'meta', 'Meta todavía no habilita el reporte de ventas a las campañas de clic a WhatsApp desde DealFlow. Las ventas quedan en espera y se envían solas cuando Meta lo habilite; las del píxel siguen saliendo.');
+          pausaBloqueo.set(storeId, Date.now() + PAUSA_BLOQUEO_MS);
+          continue;
+        }
         for (const e of parte) anotar(storeId, e, err ? 'error' : 'enviado', err);
         if (err) registrarLog(storeId, 'warn', 'meta', `Meta no recibió ${parte.length} evento(s) de conversión: ${err}`);
+        else pausaBloqueo.delete(storeId);
       } catch {
         for (const e of parte) anotar(storeId, e, 'error', 'No pudimos hablar con Meta.');
       }
@@ -242,20 +280,24 @@ export function diagnosticoCtwa(storeId: string) {
   const ventas = (db.prepare(`SELECT COUNT(*) n FROM orders o JOIN leads l ON l.id = o.lead_id
     WHERE o.store_id = ? AND o.estado != 'Cancelado' AND o.created_at > datetime('now', '-7 days')
       AND (CASE WHEN json_valid(l.ad_ref) THEN COALESCE(json_extract(l.ad_ref, '$.clid'), '') ELSE '' END) != ''`).get(storeId) as { n: number }).n;
-  const ev = db.prepare(`SELECT SUM(estado = 'enviado') ok, SUM(estado = 'error') err FROM capi_eventos
-    WHERE store_id = ? AND canal = 'whatsapp' AND evento = 'Purchase' AND created_at > datetime('now', '-7 days')`).get(storeId) as { ok: number | null; err: number | null };
-  const ultimoError = (db.prepare("SELECT error FROM capi_eventos WHERE store_id = ? AND estado = 'error' AND error != '' ORDER BY created_at DESC LIMIT 1").get(storeId) as { error: string } | undefined)?.error || '';
-  return { chats: chats.n || 0, chatsConClic: chats.clid || 0, ventasDeAnuncio: ventas, enviadas: ev.ok || 0, errores: ev.err || 0, ultimoError };
+  const ev = db.prepare(`SELECT SUM(estado = 'enviado') ok, SUM(estado = 'error') err, SUM(estado = 'bloqueado') espera FROM capi_eventos
+    WHERE store_id = ? AND canal = 'whatsapp' AND evento = 'Purchase' AND created_at > datetime('now', '-7 days')`).get(storeId) as { ok: number | null; err: number | null; espera: number | null };
+  const ultimoError = (db.prepare("SELECT error FROM capi_eventos WHERE store_id = ? AND estado = 'error' AND error != '' AND created_at > datetime('now', '-7 days') ORDER BY created_at DESC LIMIT 1").get(storeId) as { error: string } | undefined)?.error || '';
+  // enEspera: ventas que Meta todavía no deja reportar desde DealFlow (app sin el acceso aprobado).
+  return { chats: chats.n || 0, chatsConClic: chats.clid || 0, ventasDeAnuncio: ventas, enviadas: ev.ok || 0, errores: ev.err || 0, enEspera: ev.espera || 0, ultimoError };
 }
 
-export async function procesarCapi(storeId: string): Promise<number> {
+/** forzar: lo pidió la tienda con «Enviar pendientes ahora» (se intenta aunque Meta lo haya frenado hace poco). */
+export async function procesarCapi(storeId: string, forzar = false): Promise<number> {
   const cfg = await autoMensajeria(storeId).catch(() => cfgCapi(storeId));
   // Ventas por chat → píxel (siempre que haya píxel con token), aunque la API de mensajería esté apagada.
   const porPixel = await procesarVentasChat(storeId, cfg).catch((e) => { console.warn('[capi] ventas por chat', e); return 0; });
   if (!cfg.activo || !cfg.datasetId) return porPixel;
+  if (!forzar && (pausaBloqueo.get(storeId) || 0) > Date.now()) return porPixel; // Meta frenó la app: se reintenta en unas horas
+  // Los «en espera» (Meta no habilita la app) no gastan intentos: salen cuando Meta lo habilite.
   const hecho = (clave: string) => {
     const r = db.prepare('SELECT estado, intentos FROM capi_eventos WHERE store_id = ? AND clave = ?').get(storeId, clave) as { estado: string; intentos: number } | undefined;
-    return !!r && (r.estado === 'enviado' || r.intentos >= 5);
+    return !!r && (r.estado === 'enviado' || (r.estado === 'error' && r.intentos >= 5));
   };
   const evs: Evento[] = [];
   const ahora = Math.floor(Date.now() / 1000);

@@ -82,7 +82,20 @@ function buscarTienda(q: string): { id: string; nombre: string } {
   return filas[0];
 }
 
-/** Sesión con la que corre la herramienta: la propia, o la del dueño de otra tienda si es el equipo DealFlow. */
+/**
+ * Tiendas activas en las que puede trabajar esta persona: si es DUEÑO, todas las suyas (las de
+ * «Mis tiendas» del panel); si es del equipo de una tienda, solo esa.
+ */
+export function tiendasDe(u: AuthUser): { id: string; nombre: string }[] {
+  if (esEquipo(u)) return [];
+  const propia = u.storeId ? db.prepare('SELECT id, nombre FROM stores WHERE id = ? AND activa = 1').get(u.storeId) as { id: string; nombre: string } | undefined : undefined;
+  if (!esDuenoDeTienda(u)) return propia ? [propia] : [];
+  const todas = db.prepare("SELECT id, nombre FROM stores WHERE activa = 1 AND (owner_user_id = ? OR (COALESCE(owner_user_id,'') = '' AND correo = ?)) ORDER BY created_at").all(u.id, u.email) as { id: string; nombre: string }[];
+  if (propia && !todas.some((t) => t.id === propia.id)) todas.unshift(propia);
+  return todas;
+}
+
+/** Sesión con la que corre la herramienta: la propia, otra de sus tiendas si es dueño, o cualquiera si es el equipo DealFlow. */
 function sesionPara(ctx: CtxHerramienta, tiendaArg: unknown, alcance: Alcance): Sesion {
   const u = ctx.user;
   if (alcance === 'super' && u.role !== 'SUPERADMIN') fallo('Solo el superadmin de DealFlow puede usar esto.');
@@ -100,8 +113,15 @@ function sesionPara(ctx: CtxHerramienta, tiendaArg: unknown, alcance: Alcance): 
     return { user: { id: d.id, email: d.email, nombre: d.nombre, role: d.role, storeId: t.id, imp: u.id }, storeId: t.id, tienda: t.nombre };
   }
   if (pedida && !esEquipo(u)) {
-    const t = db.prepare('SELECT id FROM stores WHERE id = ? OR lower(nombre) = ?').get(pedida, pedida.toLowerCase()) as { id: string } | undefined;
-    if (t && t.id !== u.storeId) fallo('Solo puedes trabajar con tu propia tienda.');
+    // Un dueño con varias tiendas (las de «Mis tiendas») trabaja en cualquiera con la misma conexión.
+    const mias = tiendasDe(u);
+    const q = pedida.toLowerCase();
+    const t = mias.find((x) => x.id === pedida || x.nombre.toLowerCase() === q)
+      || (mias.filter((x) => x.nombre.toLowerCase().includes(q)).length === 1 ? mias.find((x) => x.nombre.toLowerCase().includes(q)) : undefined);
+    if (t) return { user: { ...u, storeId: t.id }, storeId: t.id, tienda: t.nombre };
+    if (mias.length > 1) fallo(`No encontré «${pedida}» entre tus tiendas: ${mias.map((x) => x.nombre).join(', ')}.`);
+    const otra = db.prepare('SELECT id FROM stores WHERE id = ? OR lower(nombre) = ?').get(pedida, q) as { id: string } | undefined;
+    if (otra && otra.id !== u.storeId) fallo('Solo puedes trabajar con tus propias tiendas.');
   }
   if (!u.storeId) fallo('Dime en qué tienda trabajar: pon su nombre o id en «tienda» (puedes buscarla con listar_cuentas).');
   const st = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(u.storeId) as { nombre: string } | undefined;
@@ -186,7 +206,7 @@ const rango = (args: Record<string, unknown>) => {
   if (!re.test(hasta)) hasta = p === 'ayer' ? diaCO(1) : hoyCO();
   return desde > hasta ? { desde: hasta, hasta: desde } : { desde, hasta };
 };
-const P_TIENDA = { tienda: { type: 'string', description: 'Solo equipo DealFlow: nombre o id de la tienda en la que trabajar. Las tiendas no lo necesitan.' } };
+const P_TIENDA = { tienda: { type: 'string', description: 'En qué tienda trabajar (nombre o id). Solo hace falta si la persona tiene varias tiendas en DealFlow (las lista resumen_tienda en «tusTiendas») o si es el equipo DealFlow. Si no, déjalo vacío: se usa su tienda.' } };
 const P_PERIODO = {
   periodo: { type: 'string', enum: ['hoy', 'ayer', 'semana', 'mes', '30dias'], description: 'Periodo rápido (hora de Colombia). Por defecto: hoy.' },
   desde: { type: 'string', description: 'Fecha inicial AAAA-MM-DD (opcional, reemplaza el periodo).' },
@@ -329,6 +349,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       } catch { /* sin datos */ }
       return {
         tienda: s.tienda,
+        ...((): { tusTiendas?: string[] } => { const t = tiendasDe(s.user); return t.length > 1 ? { tusTiendas: t.map((x) => x.nombre) } : {}; })(),
         ventas: { hoy: { pedidos: hoy.n, valor: pesos(hoy.t) }, ultimos7dias: { pedidos: semana.n, valor: pesos(semana.t) }, esteMes: { pedidos: mes.n, valor: pesos(mes.t) } },
         porDespachar: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Confirmado' AND COALESCE(guia,'') = ''"),
         sinConfirmar: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Nuevo' AND created_at > datetime('now','-7 days')"),
@@ -1169,7 +1190,9 @@ Si la landing no existe, créala primero con crear_landing. Queda como está (pu
     props: { dias_vence: { type: 'number', description: 'Cuentas que vencen en estos días o menos (1 a 15). Por defecto 3.' } },
     async ejecutar(a, s) {
       const r = await api(s, 'GET', '/admin/overview');
-      const st = ((r.stores as Record<string, unknown>[]) || []).filter((x) => !x.oculta);
+      // Fuera las ocultas y la cuenta interna «DealFlow» (la de SKY): no son clientes.
+      const interna = (process.env.SKY_EMAIL || 'sky@dealflow.sbs').toLowerCase().trim();
+      const st = ((r.stores as Record<string, unknown>[]) || []).filter((x) => !x.oculta && txt(x.correo).toLowerCase().trim() !== interna);
       const nombre = new Map(st.map((x) => [txt(x.id), txt(x.tienda)]));
       const d = (x: Record<string, unknown>) => (x.diasRestantes == null ? null : Number(x.diasRestantes));
       const pagas = st.filter((x) => x.inicialPagado);
@@ -1188,7 +1211,8 @@ Si la landing no existe, créala primero con crear_landing. Queda como está (pu
       let gastoIA: unknown;
       if (s.user.role === 'SUPERADMIN') {
         const { rankingConsumo } = await import('./consumoIA.js');
-        gastoIA = rankingConsumo(7).filter((x) => x.usd > 0).sort((p, q) => q.usd - p.usd).slice(0, 5)
+        const idInterna = (db.prepare('SELECT id FROM stores WHERE lower(correo) = ?').get(interna) as { id: string } | undefined)?.id;
+        gastoIA = rankingConsumo(7).filter((x) => x.usd > 0 && x.store_id !== idInterna).sort((p, q) => q.usd - p.usd).slice(0, 5)
           .map((x) => ({ tienda: x.nombre || x.store_id, usd7dias: Math.round(x.usd * 100) / 100, respuestas: x.respuestas, tamanoPromedioRespuesta: x.promedioRespuesta }));
       }
       const resumen = [

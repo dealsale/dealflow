@@ -106,6 +106,20 @@ export function ConectorClaude({ equipo = false }: { equipo?: boolean }) {
           <div style={codigo}>{url}</div>
           <button style={btnPrin} onClick={() => copiar(url, 'Dirección copiada.')}><Icono nombre="copiar" tam={14} />Copiar</button>
         </div>
+        {!equipo && (
+          <details style={{ marginTop: 10, fontSize: 12.5, color: 'var(--df-text-body)', lineHeight: 1.55 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 700 }}>¿Tienes varias tiendas?</summary>
+            <div style={{ marginTop: 6 }}>
+              <b>Si están en «Mis tiendas» (mismo correo):</b> con un solo conector Claude trabaja en todas. Dile, por ejemplo, «¿cómo va mi tienda Aurora?».<br />
+              <b>Si otra tienda tiene otro correo:</b> en Claude agrega otro conector con esta dirección e inicia sesión con ese correo:
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+                <div style={codigo}>{`${url}/2`}</div>
+                <button style={btn} onClick={() => copiar(`${url}/2`, 'Dirección copiada.')}><Icono nombre="copiar" tam={14} />Copiar</button>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--df-text-muted)', marginTop: 4 }}>Para una tercera cuenta usa …/mcp/3, y así hasta …/mcp/9. Ponle a cada conector el nombre de su tienda.</div>
+            </div>
+          </details>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>

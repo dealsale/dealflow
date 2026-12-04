@@ -19,7 +19,7 @@ import { Router, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, uid } from './db.js';
 import { requireAuth, sesionDeCookie, verifyPassword, type AuthUser } from './auth.js';
-import { herramientasPara, esquemaDe, ejecutarHerramienta } from './herramientasDF.js';
+import { herramientasPara, esquemaDe, ejecutarHerramienta, tiendasDe } from './herramientasDF.js';
 
 export const mcpRouter = Router();
 
@@ -91,8 +91,14 @@ function autenticar(req: Request): { user: AuthUser; conexionId: string } | null
 }
 
 // ── Descubrimiento (OAuth) ────────────────────────────────────────────────────────────────────────
+/**
+ * Direcciones del conector: /mcp y /mcp/2 … /mcp/9. Son el MISMO conector; las extra existen porque
+ * Claude no deja agregar dos veces la misma dirección, y quien tiene tiendas con correos distintos
+ * necesita un conector por cuenta (cada uno inicia sesión con su correo).
+ */
+const rutaMcp = (req: Request) => (req.params?.n ? `/mcp/${req.params.n}` : '/mcp');
 const metadatosRecurso = (req: Request) => ({
-  resource: `${baseUrl(req)}/mcp`,
+  resource: `${baseUrl(req)}${rutaMcp(req)}`,
   authorization_servers: [baseUrl(req)],
   bearer_methods_supported: ['header'],
   resource_name: 'DealFlow',
@@ -114,8 +120,8 @@ const metadatosServidor = (req: Request) => {
     service_documentation: `${b}/claude`,
   };
 };
-for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) mcpRouter.get(p, (req, res) => res.json(metadatosRecurso(req)));
-for (const p of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp', '/.well-known/openid-configuration']) mcpRouter.get(p, (req, res) => res.json(metadatosServidor(req)));
+for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource/mcp/:n([2-9])']) mcpRouter.get(p, (req, res) => res.json(metadatosRecurso(req)));
+for (const p of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp', '/.well-known/oauth-authorization-server/mcp/:n([2-9])', '/.well-known/openid-configuration']) mcpRouter.get(p, (req, res) => res.json(metadatosServidor(req)));
 
 // Registro dinámico de clientes (RFC 7591): Claude se registra solo.
 mcpRouter.post('/oauth/register', (req, res) => {
@@ -301,6 +307,13 @@ Cómo trabajar:
 - Los mensajes a clientes finales: cortos y simples (qué pasa con su pedido y qué sigue).
 - CUIDA EL NÚMERO DE WHATSAPP (si no, Meta lo bloquea): nunca le mandes el mismo mensaje a muchos clientes por chat (para eso está remarketing_enviar, que sale con plantilla aprobada y de a poco); no le insistas a quien no responde; no hagas acciones masivas (cambiar o confirmar decenas de pedidos de golpe) sin que la persona lo pida claro. DealFlow además pone topes: máximo 2 mensajes proactivos por cliente al día, nada de 9 p. m. a 7 a. m., pausa si baja la calidad, 30 acciones por hora que le escriban a clientes y espera entre una y otra. Si un tope frena algo, explícalo; no intentes saltarlo.`;
 
+/** Dueño con varias tiendas: se le dice a Claude cuáles son y cómo cambiar entre ellas (con «tienda»). */
+function variasTiendas(user: AuthUser): string {
+  const t = tiendasDe(user);
+  if (t.length < 2) return '';
+  return `\nEsta persona tiene ${t.length} tiendas en DealFlow: ${t.map((x) => x.nombre).join(', ')}. Por defecto se trabaja en ${tiendaDe(user)}; para otra, pon su nombre en «tienda». Si no queda claro de cuál habla, pregúntale antes de cambiar algo.`;
+}
+
 const PROMPTS: { name: string; title: string; description: string; arguments?: { name: string; description: string; required?: boolean }[]; equipo?: boolean; texto: (a: Record<string, string>) => string }[] = [
   { name: 'reporte_del_dia', title: 'Reporte del día', description: 'Cómo va la tienda hoy y qué hay pendiente.', texto: () => 'Hazme el reporte de hoy de mi tienda: ventas y pedidos de hoy comparados con la semana, productos más vendidos, pedidos por despachar o sin confirmar, novedades y chats esperando respuesta. Termina con las 3 cosas más importantes que debería hacer ahora.' },
   { name: 'pendientes', title: 'Qué tengo pendiente', description: 'Pedidos, novedades y chats por atender.', texto: () => 'Revisa todo lo pendiente de mi tienda: pedidos confirmados sin despachar, pedidos sin confirmar de los últimos días, novedades y pedidos en oficina, y chats que esperan respuesta o pidieron asesor. Dame una lista ordenada por urgencia y ofréceme resolver cada cosa (sin hacer nada que le llegue a un cliente sin preguntarme).' },
@@ -328,7 +341,7 @@ async function atender(m: Rpc, user: AuthUser): Promise<unknown | null> {
         protocolVersion: PROTOCOLOS.includes(pedido) ? pedido : PROTOCOLOS[0],
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: 'dealflow', title: 'DealFlow', version: VERSION_SERVIDOR },
-        instructions: `${INSTRUCCIONES}\nConectado como ${user.nombre || user.email}${user.storeId ? ` · tienda ${tiendaDe(user)}` : ' · equipo DealFlow (usa «tienda» para trabajar en una tienda)'}.`,
+        instructions: `${INSTRUCCIONES}\nConectado como ${user.nombre || user.email}${user.storeId ? ` · tienda ${tiendaDe(user)}` : ' · equipo DealFlow (usa «tienda» para trabajar en una tienda)'}.${variasTiendas(user)}`,
       });
     }
     case 'ping': return ok(m.id, {});
@@ -360,10 +373,10 @@ async function atender(m: Rpc, user: AuthUser): Promise<unknown | null> {
   }
 }
 
-mcpRouter.post('/mcp', async (req, res) => {
+mcpRouter.post(['/mcp', '/mcp/:n([2-9])'], async (req, res) => {
   const quien = autenticar(req);
   if (!quien) {
-    res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${baseUrl(req)}/.well-known/oauth-protected-resource"`);
+    res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${baseUrl(req)}/.well-known/oauth-protected-resource${rutaMcp(req)}"`);
     return res.status(401).json(errRpc(null, -32001, 'Conecta tu cuenta de DealFlow para usar este conector.'));
   }
   const cuerpo = req.body;
@@ -373,8 +386,8 @@ mcpRouter.post('/mcp', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(Array.isArray(cuerpo) ? respuestas : respuestas[0]);
 });
-mcpRouter.get('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json(errRpc(null, -32000, 'Usa POST.')));
-mcpRouter.delete('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').end());
+mcpRouter.get(['/mcp', '/mcp/:n([2-9])'], (_req, res) => res.status(405).set('Allow', 'POST').json(errRpc(null, -32000, 'Usa POST.')));
+mcpRouter.delete(['/mcp', '/mcp/:n([2-9])'], (_req, res) => res.status(405).set('Allow', 'POST').end());
 
 // ── Panel: «Conectar con Claude» (conexiones y claves) ──────────────────────────────────────────
 /**
