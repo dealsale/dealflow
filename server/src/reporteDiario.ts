@@ -7,12 +7,10 @@
  * mensaje proactivo (con plantilla) y gastaría calidad del número que atiende a los clientes.
  */
 import { db } from './db.js';
+import { VAL_PEDIDO as VAL, FECHA_CO as FECHA_O } from './ventas.js';
 
 try { db.exec('ALTER TABLE stores ADD COLUMN reporte_diario INTEGER NOT NULL DEFAULT 0'); } catch { /* ya existe */ }
 try { db.exec("ALTER TABLE stores ADD COLUMN reporte_diario_at TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
-
-const VAL = "(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END)";
-const FECHA_O = "date(o.created_at, '-5 hours')";
 const pesos = (n: number) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
 const diaCO = (offset = 0) => new Date(Date.now() - 5 * 3600e3 - offset * 86400e3).toISOString().slice(0, 10);
 const horaCO = () => new Date(Date.now() - 5 * 3600e3).getUTCHours();

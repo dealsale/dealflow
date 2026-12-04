@@ -15,6 +15,8 @@
 import { db, pj, registrarLog } from './db.js';
 import { tokenInterno, COOKIE_SESION, esDuenoDeTienda, type AuthUser } from './auth.js';
 import { permisosDe } from './roles.js';
+import { VAL_PEDIDO, FECHA_CO, ventasDesde } from './ventas.js';
+import { ASIGNADO_EQUIPO } from './pasoHumano.js';
 
 export type TipoHerramienta = 'leer' | 'cambiar' | 'cliente';
 export type Alcance = 'tienda' | 'equipo' | 'super';
@@ -43,9 +45,12 @@ const diaCO = (offset: number) => new Date(Date.now() - 5 * 3600e3 - offset * 86
 const horaCO = (utc: unknown) => { const s = txt(utc); if (!s) return ''; const d = new Date(s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z')); return Number.isNaN(d.getTime()) ? s : d.toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
 const diez = (t: unknown) => txt(t).replace(/\D/g, '').slice(-10);
 const TEL10 = (c: string) => `substr(replace(replace(replace(replace(replace(${c},' ',''),'+',''),'-',''),'(',''),')',''), -10)`;
-/** Valor real del pedido: el total acordado (combos/promos) o, si no hay, ítems + envío. */
-const VAL = "(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END)";
-const FECHA_O = "date(o.created_at, '-5 hours')";
+// Valor real del pedido y día en Colombia: la MISMA regla de ventas del panel y la administración.
+const VAL = VAL_PEDIDO;
+const FECHA_O = FECHA_CO;
+/** Chats que el bot pasó al equipo y en los que el último en escribir es el cliente (siguen esperando). */
+const ESPERA_EQUIPO = `asignado = '${ASIGNADO_EQUIPO}' AND ult_de = 'cliente' AND ult_at > datetime('now','-7 days')`;
+const NIVEL_CALIDAD: Record<string, string> = { GREEN: 'alta', YELLOW: 'media', RED: 'baja' };
 
 class ErrorHerramienta extends Error {}
 const fallo = (m: string): never => { throw new ErrorHerramienta(m); };
@@ -127,6 +132,20 @@ function pedidoDe(s: Sesion, ref: unknown): Record<string, unknown> {
   if (!o) fallo(`No encontré el pedido «${r}» en esta tienda.`);
   return o!;
 }
+/**
+ * Aviso de cliente que devuelve seguido (pago contra entrega: cada devolución le cuesta el flete a la
+ * tienda). Mira sus otros pedidos en la tienda por celular. Avisa con 2 o más devoluciones, o si
+ * devolvió al menos tantos como recibió. Devuelve '' si no hay nada que avisar.
+ */
+function alertaDevoluciones(storeId: string, tel: unknown, excluirId?: unknown): string {
+  const t = diez(tel);
+  if (t.length !== 10) return '';
+  const h = db.prepare(`SELECT SUM(estado = 'Devuelto') dev, SUM(estado = 'Entregado') ent FROM orders WHERE store_id = ? AND ${TEL10('tel')} = ? AND id != ?`).get(storeId, t, txt(excluirId)) as { dev: number | null; ent: number | null };
+  const dev = h.dev || 0, ent = h.ent || 0;
+  if (dev < 1 || (dev < 2 && ent > dev)) return '';
+  return `OJO: este cliente ya devolvió ${dev} pedido(s) y recibió ${ent}. Antes de seguir, considera llamarlo para confirmar que sí lo va a recibir, o pedirle que pague el envío por adelantado.`;
+}
+const conAlerta = (m: string) => (m ? ' ' + m : '');
 /** Chat por id, celular o nombre. */
 function chatDe(s: Sesion, ref: unknown): Record<string, unknown> {
   const r = txt(ref).trim();
@@ -304,7 +323,10 @@ export const HERRAMIENTAS: Herramienta[] = [
       const n = (sql: string, ...p: unknown[]) => (db.prepare(sql).get(s.storeId, ...p) as { n: number }).n;
       const st = db.prepare('SELECT plan, plan_vence, creditos FROM stores WHERE id = ?').get(s.storeId) as { plan: string; plan_vence: string | null; creditos: number };
       let calidad: unknown = null;
-      try { const c = (await import('./calidad.js')).resumenCalidad(s.storeId) as Record<string, unknown>; calidad = { calidad: c.calidad ?? c.nivel ?? null, pausados: c.freno ?? null }; } catch { /* sin datos */ }
+      try {
+        const c = (await import('./calidad.js')).resumenCalidad(s.storeId);
+        calidad = { calidad: NIVEL_CALIDAD[c.calidadMeta] || 'sin dato de Meta todavía', actualizada: c.calidadAt ? horaCO(c.calidadAt) : '', recordatoriosYRemarketingPausados: c.freno };
+      } catch { /* sin datos */ }
       return {
         tienda: s.tienda,
         ventas: { hoy: { pedidos: hoy.n, valor: pesos(hoy.t) }, ultimos7dias: { pedidos: semana.n, valor: pesos(semana.t) }, esteMes: { pedidos: mes.n, valor: pesos(mes.t) } },
@@ -313,7 +335,7 @@ export const HERRAMIENTAS: Herramienta[] = [
         conNovedad: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Novedad'"),
         enOficina: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'En oficina'"),
         chatsEsperandoRespuesta: n("SELECT COUNT(*) n FROM leads WHERE store_id = ? AND ult_de = 'cliente' AND ult_at > datetime('now','-1 day')"),
-        chatsQuePidieronAsesor: n("SELECT COUNT(*) n FROM leads WHERE store_id = ? AND asignado LIKE 'Equipo%' AND ult_at > datetime('now','-3 days')"),
+        chatsEsperandoAlEquipo: n(`SELECT COUNT(*) n FROM leads WHERE store_id = ? AND ${ESPERA_EQUIPO}`),
         pedidosUltimos60DiasPorEstado: Object.fromEntries(porEstado.map((e) => [e.estado, e.n])),
         whatsapp: calidad,
         plan: { nombre: st?.plan || '', vence: st?.plan_vence || '', creditos: st?.creditos || 0 },
@@ -366,6 +388,43 @@ export const HERRAMIENTAS: Herramienta[] = [
     props: { ...P_TIENDA },
     async ejecutar(_a, s) { const { resumenCalidad } = await import('./calidad.js'); return resumenCalidad(s.storeId); },
   },
+  {
+    nombre: 'devoluciones', titulo: 'Análisis de devoluciones', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Dónde se devuelven los pedidos: porcentaje de devolución por ciudad, por producto y por transportadora, y los clientes que más devuelven. Para decidir a qué ciudades no venderle contra entrega, qué producto revisar o con qué transportadora no enviar.',
+    props: { ...P_TIENDA, dias: { type: 'number', description: 'Días hacia atrás según la fecha del pedido (14 a 180). Por defecto 60.' } },
+    async ejecutar(a, s) {
+      exigir(s, 'estadisticas');
+      const dias = Math.min(180, Math.max(14, Number(a.dias) || 60));
+      const desde = diaCO(dias);
+      // Solo pedidos que ya terminaron (entregados o devueltos): los que van en camino aún no dicen nada.
+      const fin = `o.store_id = ? AND o.estado IN ('Entregado','Devuelto') AND ${FECHA_O} >= ?`;
+      const MIN = 3; // grupos con menos pedidos terminados no se listan (un caso suelto no es tendencia)
+      const pct = (d: number, t: number) => `${Math.round((d / t) * 1000) / 10}%`;
+      type Fila = { k: string; t: number; d: number };
+      const fmt = (filas: Fila[], clave: string) => filas
+        .filter((f) => f.t >= MIN && f.d > 0)
+        .sort((x, y) => y.d / y.t - x.d / x.t || y.d - x.d)
+        .slice(0, 12)
+        .map((f) => ({ [clave]: f.k || '(sin dato)', terminados: f.t, devueltos: f.d, devolucion: pct(f.d, f.t) }));
+      const tot = db.prepare(`SELECT COUNT(*) t, COALESCE(SUM(o.estado = 'Devuelto'),0) d, COALESCE(SUM(CASE WHEN o.estado = 'Devuelto' THEN o.envio ELSE 0 END),0) flete FROM orders o WHERE ${fin}`).get(s.storeId, desde) as { t: number; d: number; flete: number };
+      if (!tot.t) return { dias, aviso: `No hay pedidos entregados ni devueltos en los últimos ${dias} días.` };
+      const porCiudad = db.prepare(`SELECT trim(o.ciudad) k, COUNT(*) t, SUM(o.estado = 'Devuelto') d FROM orders o WHERE ${fin} GROUP BY lower(trim(o.ciudad))`).all(s.storeId, desde) as Fila[];
+      const porTransp = db.prepare(`SELECT trim(COALESCE(o.transportadora,'')) k, COUNT(*) t, SUM(o.estado = 'Devuelto') d FROM orders o WHERE ${fin} GROUP BY lower(trim(COALESCE(o.transportadora,'')))`).all(s.storeId, desde) as Fila[];
+      const porProd = db.prepare(`SELECT trim(CASE WHEN instr(i.nombre,'(') > 0 THEN substr(i.nombre,1,instr(i.nombre,'(')-1) ELSE i.nombre END) k, COUNT(DISTINCT o.id) t, COUNT(DISTINCT CASE WHEN o.estado = 'Devuelto' THEN o.id END) d
+        FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${fin} GROUP BY k`).all(s.storeId, desde) as Fila[];
+      const clientes = db.prepare(`SELECT MAX(o.cliente) nombre, ${TEL10('o.tel')} cel, SUM(o.estado = 'Devuelto') d, SUM(o.estado = 'Entregado') e FROM orders o
+        WHERE o.store_id = ? AND o.estado IN ('Entregado','Devuelto') AND length(${TEL10('o.tel')}) = 10 GROUP BY cel HAVING d >= 2 ORDER BY d DESC, e ASC LIMIT 10`).all(s.storeId) as { nombre: string; cel: string; d: number; e: number }[];
+      return {
+        dias, desde,
+        total: { terminados: tot.t, devueltos: tot.d, devolucion: pct(tot.d, tot.t), fletePerdidoAprox: tot.flete ? pesos(tot.flete) : undefined },
+        nota: `Se cuentan solo pedidos que ya llegaron o se devolvieron. Ciudades, productos y transportadoras con menos de ${MIN} pedidos terminados no se listan.`,
+        porCiudad: fmt(porCiudad, 'ciudad'),
+        porProducto: fmt(porProd, 'producto'),
+        porTransportadora: fmt(porTransp, 'transportadora'),
+        clientesQueMasDevuelven: clientes.map((c) => ({ cliente: c.nombre, celular: c.cel, devueltos: c.d, recibidos: c.e })),
+      };
+    },
+  },
 
   // ─── Pedidos ───
   {
@@ -415,6 +474,7 @@ export const HERRAMIENTAS: Herramienta[] = [
         items: itemsDe(o.id).map((i) => ({ cantidad: i.qty, producto: i.nombre, precioUnidad: pesos(i.precio) })),
         novedad: nov ? { detalle: nov.estado_txt, aclaracion: nov.aclaracion, transportadora: nov.transportadora } : null,
         otrosPedidosDelCliente: Object.fromEntries(historial.map((h) => [h.estado, h.n])),
+        alertaDevoluciones: alertaDevoluciones(s.storeId, o.tel, o.id) || undefined,
         lineaDeTiempo: eventos.reverse().map((e) => `${horaCO(e.created_at)} · ${e.titulo}${e.detalle ? ' — ' + txt(e.detalle).slice(0, 200) : ''}`),
       };
     },
@@ -461,7 +521,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       const items = repartirTotal(p.items.map((i) => ({ qty: i.qty, nombre: i.nombre.replace(/\s*\(única\)$/i, ''), precio: i.precio })), total > 0 ? total - (Number(a.envio) || 0) : 0);
       const enviar = a.enviar_confirmacion !== false && diez(a.celular).length === 10;
       const suma = items.reduce((x, i) => x + i.qty * i.precio, 0) + (Number(a.envio) || 0);
-      const pide = confirmar(a, `Crear el pedido de ${txt(a.cliente)}: ${items.map((i) => `${i.qty}× ${i.nombre} a ${pesos(i.precio)}`).join(', ')}; total ${pesos(total || suma)}; envío a ${[a.direccion, a.ciudad, a.departamento].filter(Boolean).join(', ') || '(sin dirección)'}.${enviar ? ' Al cliente le llega el resumen por WhatsApp para que confirme.' : ' No se le envía nada al cliente.'}${sinPrecio.length ? ` OJO: no encontré en el catálogo: ${sinPrecio.join(', ')} (quedan en $0).` : ''}`);
+      const pide = confirmar(a, `Crear el pedido de ${txt(a.cliente)}: ${items.map((i) => `${i.qty}× ${i.nombre} a ${pesos(i.precio)}`).join(', ')}; total ${pesos(total || suma)}; envío a ${[a.direccion, a.ciudad, a.departamento].filter(Boolean).join(', ') || '(sin dirección)'}.${enviar ? ' Al cliente le llega el resumen por WhatsApp para que confirme.' : ' No se le envía nada al cliente.'}${sinPrecio.length ? ` OJO: no encontré en el catálogo: ${sinPrecio.join(', ')} (quedan en $0).` : ''}${conAlerta(alertaDevoluciones(s.storeId, a.celular))}`);
       if (pide) return pide;
       const lead = a.chat ? chatDe(s, a.chat) : null;
       const r = await api(s, 'POST', '/orders', { cliente: txt(a.cliente).trim(), tel: diez(a.celular), departamento: txt(a.departamento), ciudad: txt(a.ciudad), direccion: txt(a.direccion), nota: txt(a.nota), envio: Number(a.envio) || 0, total: total || undefined, items, leadId: lead?.id, confirmar: enviar });
@@ -499,7 +559,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       exigir(s, 'pedidos_editar');
       const o = pedidoDe(s, a.pedido);
       const avisa = ['Confirmado', 'Cancelado'].includes(txt(a.estado));
-      const pide = confirmar(a, `Pasar el pedido DF-${o.numero} de ${o.cliente} de «${o.estado}» a «${a.estado}».${avisa ? ' Al cliente le llega un aviso por WhatsApp.' : ''}`);
+      const pide = confirmar(a, `Pasar el pedido DF-${o.numero} de ${o.cliente} de «${o.estado}» a «${a.estado}».${avisa ? ' Al cliente le llega un aviso por WhatsApp.' : ''}${a.estado === 'Confirmado' ? conAlerta(alertaDevoluciones(s.storeId, o.tel, o.id)) : ''}`);
       if (pide) return pide;
       const r = await api(s, 'POST', `/orders/${o.id}/estado`, { estado: a.estado });
       return { ok: true, pedido: 'DF-' + o.numero, estado: r.estado };
@@ -513,7 +573,7 @@ export const HERRAMIENTAS: Herramienta[] = [
     async ejecutar(a, s) {
       exigir(s, 'pedidos_editar');
       const o = pedidoDe(s, a.pedido);
-      const pide = confirmar(a, `Confirmar el pedido DF-${o.numero} de ${o.cliente} (${pesos(o.total)}).${a.avisar_cliente === false ? '' : ' Se le avisa por WhatsApp'} y sale a despacho.`);
+      const pide = confirmar(a, `Confirmar el pedido DF-${o.numero} de ${o.cliente} (${pesos(o.total)}).${a.avisar_cliente === false ? '' : ' Se le avisa por WhatsApp'} y sale a despacho.${conAlerta(alertaDevoluciones(s.storeId, o.tel, o.id))}`);
       if (pide) return pide;
       const r = await api(s, 'POST', `/orders/${o.id}/confirmar-chat`, { avisar: a.avisar_cliente !== false });
       return { ok: true, pedido: 'DF-' + o.numero, yaEstabaConfirmado: !!r.yaEstaba };
@@ -546,7 +606,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       const o = pedidoDe(s, a.pedido);
       if (o.guia) fallo(`El pedido DF-${o.numero} ya tiene guía ${o.guia}.`);
       if (a.proveedor === 'dropi' && !a.transportadora) fallo('Para Dropi dime la transportadora (cotízala primero con cotizar_envio).');
-      const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente} a ${o.ciudad} por ${a.proveedor === 'dropi' ? `Dropi con ${a.transportadora}` : 'Effi'}. Se crea la guía y al cliente le llega el número.`);
+      const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente} a ${o.ciudad} por ${a.proveedor === 'dropi' ? `Dropi con ${a.transportadora}` : 'Effi'}. Se crea la guía y al cliente le llega el número.${conAlerta(alertaDevoluciones(s.storeId, o.tel, o.id))}`);
       if (pide) return pide;
       if (a.proveedor === 'dropi') return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/dropi/crear`, { transportadora: a.transportadora, recaudo: true })) };
       return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/despachar`, {})) };
@@ -620,7 +680,7 @@ export const HERRAMIENTAS: Herramienta[] = [
     descripcion: 'Lista los chats: los que esperan respuesta, los que pidieron un asesor, los que atiende el bot, o busca por nombre o celular.',
     props: {
       ...P_TIENDA,
-      filtro: { type: 'string', enum: ['esperando_respuesta', 'pidieron_asesor', 'con_persona', 'con_bot', 'todos'], description: 'Qué chats. Por defecto esperando_respuesta.' },
+      filtro: { type: 'string', enum: ['esperando_respuesta', 'pidieron_asesor', 'con_persona', 'con_bot', 'todos'], description: 'Qué chats. Por defecto esperando_respuesta. «pidieron_asesor» = el bot los pasó al equipo y el cliente sigue esperando respuesta.' },
       texto: { type: 'string', description: 'Nombre o celular (opcional).' },
       limite: { type: 'number', description: 'Máximo (1 a 50). Por defecto 20.' },
     },
@@ -629,7 +689,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       const w = ['store_id = ?']; const p: unknown[] = [s.storeId];
       const f = txt(a.filtro) || 'esperando_respuesta';
       if (f === 'esperando_respuesta') w.push("ult_de = 'cliente' AND ult_at > datetime('now','-2 days')");
-      if (f === 'pidieron_asesor') w.push("asignado LIKE 'Equipo%'");
+      if (f === 'pidieron_asesor') w.push(ESPERA_EQUIPO);
       if (f === 'con_bot') w.push("(asignado LIKE '%Asistente%' OR asignado LIKE '%bot%')");
       if (f === 'con_persona') w.push("asignado NOT LIKE '%Asistente%' AND asignado NOT LIKE '%bot%'");
       const t = txt(a.texto).trim();
@@ -732,7 +792,7 @@ export const HERRAMIENTAS: Herramienta[] = [
       const rec = await api(s, 'GET', `/leads/${l.id}/pedido-reciente`);
       const pc = rec.porCrear as { items: { qty: number; nombre: string; precio: number }[]; total: number; ciudad: string; direccion: string } | null;
       if (!pc) fallo('En este chat no hay un resumen nuevo sin pedido.');
-      const pide = confirmar(a, `Crear y confirmar el pedido de ${l.nombre}: ${pc!.items.map((i) => `${i.qty}× ${i.nombre}`).join(', ')}; total ${pesos(pc!.total)}; envío a ${pc!.direccion}, ${pc!.ciudad}. Se le avisa por WhatsApp y sale a despacho.`);
+      const pide = confirmar(a, `Crear y confirmar el pedido de ${l.nombre}: ${pc!.items.map((i) => `${i.qty}× ${i.nombre}`).join(', ')}; total ${pesos(pc!.total)}; envío a ${pc!.direccion}, ${pc!.ciudad}. Se le avisa por WhatsApp y sale a despacho.${conAlerta(alertaDevoluciones(s.storeId, l.tel))}`);
       if (pide) return pide;
       const r = await api(s, 'POST', `/leads/${l.id}/crear-desde-resumen`);
       return { ok: true, pedido: r.id };
@@ -1102,6 +1162,48 @@ Si la landing no existe, créala primero con crear_landing. Queda como está (pu
     descripcion: 'Detalle de una tienda: plan, WhatsApp conectado, productos, pedidos por estado, chats, equipo, ventas del mes y últimos pedidos.',
     props: { tienda: { type: 'string', description: 'Nombre, correo o id de la tienda.' } }, requeridos: ['tienda'],
     async ejecutar(a, s) { const t = buscarTienda(txt(a.tienda)); return await api(s, 'GET', `/admin/stores/${t.id}`); },
+  },
+  {
+    nombre: 'alertas_equipo', titulo: 'Alertas del equipo DealFlow', tipo: 'leer', alcance: 'equipo',
+    descripcion: 'Lo que el equipo DealFlow debería mirar hoy: cuentas que vencen pronto o vencieron hace poco, tiendas pagas sin ventas en la semana, números de WhatsApp con calidad media o baja, chats que el bot pasó al equipo y llevan rato sin respuesta y (solo superadmin) las tiendas que más gastan en IA.',
+    props: { dias_vence: { type: 'number', description: 'Cuentas que vencen en estos días o menos (1 a 15). Por defecto 3.' } },
+    async ejecutar(a, s) {
+      const r = await api(s, 'GET', '/admin/overview');
+      const st = ((r.stores as Record<string, unknown>[]) || []).filter((x) => !x.oculta);
+      const nombre = new Map(st.map((x) => [txt(x.id), txt(x.tienda)]));
+      const d = (x: Record<string, unknown>) => (x.diasRestantes == null ? null : Number(x.diasRestantes));
+      const pagas = st.filter((x) => x.inicialPagado);
+      const limite = Math.min(15, Math.max(1, Number(a.dias_vence) || 3));
+      const cuenta = (x: Record<string, unknown>) => ({ tienda: x.tienda, correo: x.correo, plan: x.plan, vence: x.planVence, diasRestantes: x.diasRestantes });
+      const vencenPronto = pagas.filter((x) => d(x) != null && d(x)! >= 0 && d(x)! <= limite).sort((p, q) => d(p)! - d(q)!).map(cuenta);
+      const vencieron = pagas.filter((x) => d(x) != null && d(x)! < 0 && d(x)! >= -7).sort((p, q) => d(q)! - d(p)!).map(cuenta);
+      const sinVentas = pagas.filter((x) => x.activa && (d(x) == null || d(x)! >= 0) && ventasDesde(txt(x.id), diaCO(6)).pedidos === 0)
+        .map((x) => ({ tienda: x.tienda, correo: x.correo, ventasDelMes: pesos(x.ventas) }));
+      const calidad = (db.prepare("SELECT store_id, calidad_meta, calidad_at FROM whatsapp WHERE conectado = 1 AND calidad_meta IN ('YELLOW','RED')").all() as { store_id: string; calidad_meta: string; calidad_at: string | null }[])
+        .filter((w) => nombre.has(w.store_id))
+        .map((w) => ({ tienda: nombre.get(w.store_id), calidad: NIVEL_CALIDAD[w.calidad_meta], desde: w.calidad_at ? horaCO(w.calidad_at) : '' }));
+      const chats = (db.prepare(`SELECT store_id, COUNT(*) n, MIN(ult_at) mas_viejo FROM leads WHERE ${ESPERA_EQUIPO} AND ult_at < datetime('now','-1 hour') GROUP BY store_id ORDER BY n DESC LIMIT 15`).all() as { store_id: string; n: number; mas_viejo: string }[])
+        .filter((c) => nombre.has(c.store_id))
+        .map((c) => ({ tienda: nombre.get(c.store_id), chatsEsperando: c.n, elMasViejoDesde: horaCO(c.mas_viejo) }));
+      let gastoIA: unknown;
+      if (s.user.role === 'SUPERADMIN') {
+        const { rankingConsumo } = await import('./consumoIA.js');
+        gastoIA = rankingConsumo(7).filter((x) => x.usd > 0).sort((p, q) => q.usd - p.usd).slice(0, 5)
+          .map((x) => ({ tienda: x.nombre || x.store_id, usd7dias: Math.round(x.usd * 100) / 100, respuestas: x.respuestas, tamanoPromedioRespuesta: x.promedioRespuesta }));
+      }
+      const resumen = [
+        vencenPronto.length && `${vencenPronto.length} cuenta(s) vencen en ${limite} día(s) o menos`,
+        vencieron.length && `${vencieron.length} vencieron esta semana`,
+        sinVentas.length && `${sinVentas.length} tienda(s) paga(s) sin ventas en 7 días`,
+        calidad.length && `${calidad.length} número(s) de WhatsApp con calidad media o baja`,
+        chats.length && `${chats.reduce((x, c) => x + c.chatsEsperando, 0)} chat(s) pasados al equipo sin respuesta hace más de 1 hora`,
+      ].filter(Boolean) as string[];
+      return {
+        resumen: resumen.length ? resumen.join('; ') + '.' : 'Todo en orden: nada urgente.',
+        vencenPronto, vencieronEstaSemana: vencieron, pagasSinVentas7dias: sinVentas, whatsappEnRiesgo: calidad, chatsSinAtenderDelEquipo: chats,
+        ...(gastoIA !== undefined ? { masGastoIA7dias: gastoIA } : {}),
+      };
+    },
   },
   {
     nombre: 'recordar_vencimiento', titulo: 'Recordar que el plan vence', tipo: 'cliente', alcance: 'equipo',

@@ -33,6 +33,7 @@ import * as lp from './llenarPlantilla.js';
 import { nombreAlGuardar } from './nombreProducto.js';
 import type { ExtraPlantilla } from './plantillasMeta.js';
 import { guardarPermisos as guardarPermisosPlantillas, permisosPlantillas as permisosPlantillasWA } from './plantillasWA.js';
+import { ES_VENTA, ventasDelMes } from './ventas.js';
 
 export const api = proteger(Router());
 // App de escritorio «DealFlow Soporte» (acceso a todo el computador de la tienda).
@@ -678,7 +679,7 @@ api.get('/stats', requireAuth, requireStore, requirePermiso('estadisticas'), (re
   const chatsAnuncio = num(db.prepare(`SELECT COUNT(*) n FROM leads WHERE store_id = ? AND ad_id != '' AND ${F} BETWEEN ? AND ?`).get(sid, desde, hasta));
   const pedidos = num(db.prepare(`SELECT COUNT(*) n FROM orders o WHERE store_id = ? AND ${FO} BETWEEN ? AND ?`).get(sid, desde, hasta));
   const ventas = Number((db.prepare(
-    `SELECT COALESCE(SUM(${VAL}),0) t FROM orders o WHERE o.store_id = ? AND ${FO} BETWEEN ? AND ?`,
+    `SELECT COALESCE(SUM(${VAL}),0) t FROM orders o WHERE o.store_id = ? AND ${ES_VENTA} AND ${FO} BETWEEN ? AND ?`,
   ).get(sid, desde, hasta) as { t: number }).t);
 
   // Chats por canal.
@@ -739,7 +740,7 @@ api.get('/stats', requireAuth, requireStore, requirePermiso('estadisticas'), (re
   const seriePedidos = new Map<string, number>();
   for (const r of db.prepare(`SELECT ${FO} d, COUNT(*) n FROM orders o WHERE store_id = ? AND ${FO} BETWEEN ? AND ? GROUP BY d`).all(sid, desde, hasta) as { d: string; n: number }[]) seriePedidos.set(r.d, r.n);
   const serieVentas = new Map<string, number>();
-  for (const r of db.prepare(`SELECT ${FO} d, COALESCE(SUM(${VAL}),0) v FROM orders o WHERE o.store_id = ? AND ${FO} BETWEEN ? AND ? GROUP BY d`).all(sid, desde, hasta) as { d: string; v: number }[]) serieVentas.set(r.d, r.v);
+  for (const r of db.prepare(`SELECT ${FO} d, COALESCE(SUM(${VAL}),0) v FROM orders o WHERE o.store_id = ? AND ${ES_VENTA} AND ${FO} BETWEEN ? AND ? GROUP BY d`).all(sid, desde, hasta) as { d: string; v: number }[]) serieVentas.set(r.d, r.v);
 
   // Lista continua de días del rango (con ceros donde no hubo actividad). Tope 366.
   const dias: { fecha: string; chats: number; pedidos: number; ventas: number }[] = [];
@@ -4288,10 +4289,7 @@ api.get('/admin/overview', requireAuth, requireAdmin, (req, res) => {
     ? "WHERE id != '" + MASTER_STORE_ID + "'" // ve todas menos la tienda interna de la biblioteca
     : 'WHERE COALESCE(oculta,0) = 0';
   const stores = (db.prepare(`SELECT * FROM stores ${filtro} ORDER BY created_at`).all() as Record<string, unknown>[]).map((s) => {
-    const ventas = db.prepare(
-      `SELECT COALESCE(SUM(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END), 0) AS total
-       FROM orders o WHERE o.store_id = ? AND o.created_at >= date('now','start of month')`,
-    ).get(s.id) as { total: number };
+    const ventas = { total: ventasDelMes(String(s.id)) };
     const diasRestantes = s.plan_vence ? Math.round((Date.parse(String(s.plan_vence).slice(0, 10) + 'T12:00:00Z') - Date.parse(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10) + 'T12:00:00Z')) / 864e5) : null;
     return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas: ventas.total, activa: !!s.activa, planEstado: s.plan_estado || 'prueba', planVence: s.plan_vence || null, diasRestantes, inicialPagado: !!s.inicial_pagado, creditos: s.creditos || 0, temaPremium: !!s.tema_premium, oculta: !!s.oculta };
   });
@@ -4429,10 +4427,7 @@ api.get('/admin/stores/:id', requireAuth, requireAdmin, (req, res) => {
   const agentes = (db.prepare("SELECT COUNT(*) n FROM users WHERE store_id = ? AND email != ?").get(id, s.correo) as { n: number }).n;
   const porEstado = db.prepare('SELECT estado, COUNT(*) n FROM orders WHERE store_id = ? GROUP BY estado').all(id) as { estado: string; n: number }[];
   const pedidos = (db.prepare('SELECT COUNT(*) n FROM orders WHERE store_id = ?').get(id) as { n: number }).n;
-  const ventasMes = (db.prepare(
-    `SELECT COALESCE(SUM(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END),0) t
-     FROM orders o WHERE o.store_id = ? AND o.created_at >= date('now','start of month')`,
-  ).get(id) as { t: number }).t;
+  const ventasMes = ventasDelMes(id);
   const recientes = (db.prepare('SELECT numero, cliente, estado, total, created_at FROM orders WHERE store_id = ? ORDER BY numero DESC LIMIT 5').all(id) as Record<string, unknown>[])
     .map((o) => ({ id: 'DF-' + o.numero, cliente: o.cliente, estado: o.estado, total: o.total, fecha: String(o.created_at).slice(0, 10) }));
   res.json({
@@ -5221,10 +5216,7 @@ api.get('/superadmin/stores', requireAuth, requireAdmin, (req, res) => {
   // para el admin normal, las tiendas ocultas del superadmin.
   const soloVisibles = req.user!.role !== 'SUPERADMIN' ? ' AND COALESCE(oculta,0) = 0' : '';
   const stores = (db.prepare(`SELECT * FROM stores WHERE id != ?${soloVisibles} ORDER BY created_at`).all(MASTER_STORE_ID) as Record<string, unknown>[]).map((s) => {
-    const ventas = (db.prepare(
-      `SELECT COALESCE(SUM(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END),0) t
-       FROM orders o WHERE o.store_id = ? AND o.created_at >= date('now','start of month')`,
-    ).get(s.id) as { t: number }).t;
+    const ventas = ventasDelMes(String(s.id));
     return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas, activa: !!s.activa, oculta: !!s.oculta };
   });
   res.json({ stores });
