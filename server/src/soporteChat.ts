@@ -183,7 +183,7 @@ async function preguntarDeepseek(c: CfgSoporte, texto: string, conversacion: str
   // Herramientas: SKY consulta y hace cambios en la tienda con el mismo catálogo del conector de Claude.
   const { herramientasPara, esquemaDe, ejecutarHerramienta } = await import('./herramientasDF.js');
   const usuario = ctx.usuario;
-  const tools = usuario && c.herramientas !== false ? herramientasPara(usuario).map((h) => ({ type: 'function', function: { name: h.nombre, description: h.descripcion, parameters: esquemaDe(h, usuario) } })) : [];
+  const tools = usuario && c.herramientas !== false ? herramientasPara(usuario, 'sky').map((h) => ({ type: 'function', function: { name: h.nombre, description: h.descripcion, parameters: esquemaDe(h, usuario) } })) : [];
   const conHerramientas = tools.length ? `\n\n# HERRAMIENTAS (IMPORTANTE: esto reemplaza cualquier regla de arriba que diga que no tienes acceso a la tienda)
 Ahora SÍ puedes consultar y hacer cambios en DealFlow con tus herramientas, con los permisos de esta persona. Úsalas cuando pregunten por SUS datos (pedidos, chats, ventas, productos, landings, bot) o pidan hacer algo; para dudas de «cómo se hace», responde con la base de conocimiento.
 - Los montos van en pesos y las horas en hora de Colombia. Resume los resultados en pocas líneas; no pegues JSON.

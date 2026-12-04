@@ -2697,7 +2697,8 @@ api.post('/orders/:rowId/effi/despachar', requireAuth, requireStore, requirePerm
   const raw = String(req.body?.convenio || '').trim();
   const forzado = raw === 'propio' ? 'propio' : raw.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
   const remitente = String(req.body?.remitente || '').replace(/\D/g, '').slice(0, 20);
-  const r = await ef.despacharEffi(sid, req.params.rowId, reintentar, forzado, remitente, req.body?.recordar === true);
+  // sinGuia: solo la remisión; la guía se crea después con la transportadora elegida para este pedido.
+  const r = await ef.despacharEffi(sid, req.params.rowId, reintentar, forzado, remitente, req.body?.recordar === true, { sinGuia: req.body?.sinGuia === true });
   if ('error' in r) return res.status(400).json({ error: r.error });
   res.json({ ok: true, ...r });
 });

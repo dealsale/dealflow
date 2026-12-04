@@ -32,6 +32,8 @@ export interface Herramienta {
   alcance: Alcance;
   props: Props;
   requeridos?: string[];
+  /** Solo por orden directa desde el conector de Claude (MCP): SKY no la tiene. */
+  soloMcp?: boolean;
   ejecutar: (args: Record<string, unknown>, s: Sesion, ctx: CtxHerramienta) => Promise<unknown>;
 }
 
@@ -142,6 +144,76 @@ async function api(s: Sesion, method: string, ruta: string, body?: unknown): Pro
   return b;
 }
 
+// ── Guía de Effi con la transportadora elegida (mismo flujo que el panel con la guía manual) ──
+type OpcionEffi = { id: string; nombre: string };
+type TranspEffi = OpcionEffi & { effi?: string; servicios: OpcionEffi[]; formasPago: OpcionEffi[] };
+const normal = (v: unknown) => txt(v).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[_\s]+/g, ' ').toLowerCase().trim();
+/** Kilos que dice el nombre del servicio («Paquete 6 kg»): se usa el más liviano para no pagar flete de más. */
+const kgServicio = (n: string) => { const m = normal(n).match(/(\d+(?:[.,]\d+)?)\s*(kg|kgs|kilo|kilos|kilogramos?)\b/); return m ? parseFloat(m[1].replace(',', '.')) : null; };
+/** Busca una opción por id o por nombre (exacto o parecido). Si hay varias parecidas o ninguna, falla con la lista. */
+function elegirOpcion<T extends OpcionEffi>(lista: T[], pedida: string, que: string, extra: (x: T) => string[] = () => []): T {
+  const q = normal(pedida);
+  const textos = (x: T) => [x.id, x.nombre, ...extra(x)].map(normal).filter(Boolean);
+  const exacta = lista.filter((x) => textos(x).includes(q));
+  if (exacta.length === 1) return exacta[0];
+  const parecida = lista.filter((x) => textos(x).some((t) => t.includes(q) || (t.length > 3 && q.includes(t))));
+  if (parecida.length === 1) return parecida[0];
+  const muestra = (parecida.length ? parecida : lista).slice(0, 15).map((x) => x.nombre || x.id).join(' · ');
+  return fallo(`${parecida.length ? `Hay varias opciones de ${que} que coinciden con «${pedida}»` : `No encontré «${pedida}» en ${que}`}. Opciones: ${muestra || 'ninguna'}.`);
+}
+interface PlanGuiaEffi { transportadora: string; servicio: string; formaPagoFlete: string; remitente: string; recordar: boolean; texto: string; medidas: Record<string, number> }
+/** Arma la guía de Effi para un pedido con lo que pidió la persona y lo que falte, de la configuración de la tienda. */
+async function planGuiaEffi(s: Sesion, o: Record<string, unknown>, a: Record<string, unknown>): Promise<PlanGuiaEffi> {
+  const ops = await api(s, 'GET', `/effi-api/opciones-guia?orderId=${encodeURIComponent(txt(o.id))}`) as {
+    transportadoras?: TranspEffi[]; remitentes?: (OpcionEffi & { corto?: string; ciudad?: string; alias?: string; direccion?: string })[];
+    defaults?: Record<string, unknown>; sugerido?: { remitente?: string; nombre?: string; motivo?: string; pendiente?: boolean } | null };
+  const ts = ops.transportadoras || []; const def = ops.defaults || {};
+  if (!ts.length) fallo('Effi no devolvió transportadoras para esta cuenta. Revisa la conexión en Integraciones → Effi.');
+  if (!txt(a.transportadora) && !txt(def.transportadora)) fallo(`Dime con qué transportadora despachar (cotiza con cotizar_envio para ver precios): ${ts.map((x) => x.nombre).join(' · ')}.`);
+  const t =elegirOpcion(ts, txt(a.transportadora) || txt(def.transportadora), 'las transportadoras de Effi', (x) => [txt(x.effi)]);
+  // Servicio: el pedido; si no, el más liviano; si no, el de la configuración o el único.
+  let servicio = '';
+  if (t.servicios.length) {
+    if (a.servicio) servicio = elegirOpcion(t.servicios, txt(a.servicio), `los servicios de ${t.nombre}`).id;
+    else {
+      const conKg = t.servicios.map((v) => ({ v, kg: kgServicio(v.nombre) })).filter((x) => x.kg != null).sort((x, y) => x.kg! - y.kg!);
+      servicio = conKg[0]?.v.id || (t.servicios.some((v) => v.id === txt(def.servicio)) ? txt(def.servicio) : t.servicios.length === 1 ? t.servicios[0].id : '');
+      if (!servicio) fallo(`Dime qué servicio de ${t.nombre} usar: ${t.servicios.map((v) => v.nombre).join(' · ')}.`);
+    }
+  } else servicio = txt(a.servicio) || txt(def.servicio);
+  let formaPagoFlete = '';
+  if (t.formasPago.length) {
+    if (a.forma_pago_flete) formaPagoFlete = elegirOpcion(t.formasPago, txt(a.forma_pago_flete), `las formas de pago del flete de ${t.nombre}`).id;
+    else {
+      formaPagoFlete = t.formasPago.some((v) => v.id === txt(def.formaPagoFlete)) ? txt(def.formaPagoFlete) : t.formasPago.length === 1 ? t.formasPago[0].id : '';
+      if (!formaPagoFlete) fallo(`Dime cómo se paga el flete con ${t.nombre}: ${t.formasPago.map((v) => v.nombre).join(' · ')}.`);
+    }
+  } else formaPagoFlete = txt(a.forma_pago_flete) || txt(def.formaPagoFlete);
+  if (!servicio || !formaPagoFlete) fallo(`Falta el servicio o la forma de pago del flete de ${t.nombre}. Ponlos en Integraciones → Effi → Guía de transporte o dímelos.`);
+  // Remitente (bodega desde donde sale): el pedido; si no, el que le toca (bodega del proveedor); si no hay más, el único.
+  const rems = ops.remitentes || [];
+  let remitente = ''; let recordar = false; let porque = '';
+  if (a.remitente) remitente = elegirOpcion(rems, txt(a.remitente), 'las bodegas (remitentes) de Effi', (x) => [txt(x.corto), txt(x.ciudad), txt(x.alias)]).id;
+  else if (ops.sugerido?.remitente) { remitente = ops.sugerido.remitente; recordar = !!ops.sugerido.pendiente; porque = ops.sugerido.motivo || ''; }
+  else if (rems.length === 1) remitente = rems[0].id;
+  else fallo(`Dime desde qué bodega sale el pedido (remitente): ${rems.slice(0, 12).map((x) => `${x.nombre}${x.ciudad ? ` (${x.ciudad})` : ''} · código ${x.id}`).join(' — ') || 'no hay remitentes en Effi'}.`);
+  const rem = rems.find((x) => x.id === remitente);
+  const nom = (l: OpcionEffi[], id: string) => l.find((x) => x.id === id)?.nombre || id;
+  // Precio aproximado según el cotizador (si no responde, se despacha igual).
+  let precio = '';
+  try {
+    const c = await api(s, 'GET', `/orders/${encodeURIComponent(txt(o.id))}/effi/cotizar?remitente=${encodeURIComponent(remitente)}`) as { opciones?: { id: string; nombre: string; flete: number; dias: number | null; llega: boolean | null }[] };
+    const op = (c.opciones || []).find((x) => x.id === t.id || normal(x.nombre) === normal(t.nombre) || normal(x.nombre).includes(normal(t.nombre)));
+    if (op) precio = `${op.flete ? ` Flete aprox. ${pesos(op.flete)}` : ''}${op.dias ? `, llega en unos ${op.dias} día(s)` : ''}${op.llega === false ? '. OJO: según los envíos anteriores esta transportadora NO llega a esa ciudad' : ''}.`;
+  } catch { /* sin cotización */ }
+  const n = (v: unknown, d: number) => (Number(v) > 0 ? Number(v) : d);
+  return {
+    transportadora: t.id, servicio, formaPagoFlete, remitente, recordar,
+    medidas: { peso: n(a.peso_kg, n(def.peso, 1)), volumen: n(def.volumen, 1), alto: n(def.alto, 10), ancho: n(def.ancho, 10), largo: n(def.largo, 10) },
+    texto: `con ${t.nombre} (servicio ${nom(t.servicios, servicio)}, flete ${nom(t.formasPago, formaPagoFlete)}), saliendo de la bodega ${rem?.nombre || `#${remitente}`}${rem?.ciudad ? ` en ${rem.ciudad}` : ''}${porque ? ` (${porque})` : ''}.${precio}`,
+  };
+}
+
 /** Pedido por «DF-123», «123» o su id interno, dentro de la tienda. */
 function pedidoDe(s: Sesion, ref: unknown): Record<string, unknown> {
   const r = txt(ref).trim();
@@ -219,7 +291,7 @@ const P_CONFIRMADO = { confirmado: { type: 'boolean', description: 'true solo de
 // spam ante Meta, todo lo que le llega a un cliente por WhatsApp desde Claude o SKY pasa por aquí,
 // ADEMÁS de las reglas de siempre (las de cada módulo: avisos de pedido, remarketing, etc.).
 /** Herramientas que le escriben al cliente por WhatsApp. */
-const TOCAN_WHATSAPP = new Set(['responder_chat', 'cambiar_estado_pedido', 'confirmar_pedido', 'crear_pedido', 'despachar_pedido', 'crear_pedido_del_resumen', 'avisar_novedad', 'resolver_novedad']);
+const TOCAN_WHATSAPP = new Set(['responder_chat', 'enviar_plantilla', 'poner_guia_a_mano', 'reenviar_guia', 'comentarios', 'cambiar_estado_pedido', 'confirmar_pedido', 'crear_pedido', 'despachar_pedido', 'crear_pedido_del_resumen', 'avisar_novedad', 'resolver_novedad']);
 /** Máximo de acciones de la IA que le escriben a clientes, por tienda y por hora. */
 const CUPO_HORA_WHATSAPP = 30;
 /** Espera mínima entre una y otra, por tienda (como lo haría una persona). */
@@ -602,7 +674,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'cotizar_envio', titulo: 'Cotizar el envío de un pedido', tipo: 'leer', alcance: 'tienda',
-    descripcion: 'Cotiza con qué transportadoras y a qué precio se puede enviar un pedido, por Effi o por Dropi. Úsala antes de despachar por Dropi (para elegir la transportadora).',
+    descripcion: 'Cotiza con qué transportadoras y a qué precio se puede enviar un pedido, por Effi o por Dropi (precio del flete, días y si llega a esa ciudad). Úsala antes de despachar para que la persona elija la transportadora; luego pásala a despachar_pedido.',
     props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, proveedor: { type: 'string', enum: ['effi', 'dropi'], description: 'Con quién cotizar.' } },
     requeridos: ['pedido', 'proveedor'],
     async ejecutar(a, s) {
@@ -614,23 +686,335 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'despachar_pedido', titulo: 'Despachar un pedido', tipo: 'cliente', alcance: 'tienda',
-    descripcion: 'Crea el envío del pedido: por Effi (remisión y guía con la configuración de la tienda) o por Dropi (con la transportadora elegida en cotizar_envio). La guía se le avisa al cliente.',
+    descripcion: 'Crea el envío del pedido con la transportadora que se elija, igual que en el panel: por Effi (crea la remisión y la guía; si dices la transportadora se usa esa para ESTE pedido, si no, la configurada en la tienda) o por Dropi (con la transportadora elegida en cotizar_envio). También crea la guía de un pedido que ya tiene remisión en Effi pero quedó sin guía. La guía se le avisa al cliente. Para elegir bien, cotiza antes con cotizar_envio y muéstrale a la persona las opciones con precio.',
     props: {
       ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' },
       proveedor: { type: 'string', enum: ['effi', 'dropi'], description: 'Por dónde despachar.' },
-      transportadora: { type: 'string', description: 'Solo Dropi: la transportadora elegida (como sale en cotizar_envio).' },
+      transportadora: { type: 'string', description: 'La transportadora para este pedido (nombre como sale en cotizar_envio, p. ej. «Coordinadora» o «Interrapidísimo»). Obligatoria en Dropi; en Effi, si no la dices, se usa la configurada en la tienda.' },
+      servicio: { type: 'string', description: 'Solo Effi, opcional: servicio de la transportadora (si no, el más liviano).' },
+      forma_pago_flete: { type: 'string', description: 'Solo Effi, opcional: cómo se paga el flete (si no, el de la configuración de la tienda).' },
+      remitente: { type: 'string', description: 'Solo Effi, opcional: bodega desde donde sale (nombre, ciudad o código). Si no, la que le toca al pedido según su proveedor.' },
+      peso_kg: { type: 'number', description: 'Solo Effi, opcional: peso del paquete en kg (si no, el de la configuración).' },
       ...P_CONFIRMADO,
     },
     requeridos: ['pedido', 'proveedor'],
-    async ejecutar(a, s) {
+    async ejecutar(a, s, ctx) {
       exigir(s, 'despachar');
       const o = pedidoDe(s, a.pedido);
       if (o.guia) fallo(`El pedido DF-${o.numero} ya tiene guía ${o.guia}.`);
       if (a.proveedor === 'dropi' && !a.transportadora) fallo('Para Dropi dime la transportadora (cotízala primero con cotizar_envio).');
-      const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente} a ${o.ciudad} por ${a.proveedor === 'dropi' ? `Dropi con ${a.transportadora}` : 'Effi'}. Se crea la guía y al cliente le llega el número.${conAlerta(alertaDevoluciones(s.storeId, o.tel, o.id))}`);
+      const alerta = conAlerta(alertaDevoluciones(s.storeId, o.tel, o.id));
+      // SKY (asistente del panel) despacha por Effi solo con la configuración de la tienda; elegir
+      // transportadora, bodega o servicio de Effi es solo por orden directa desde el conector (MCP).
+      if (ctx.via !== 'mcp' && a.proveedor !== 'dropi') {
+        const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente}${o.ciudad ? ` a ${o.ciudad}` : ''} por Effi con la configuración de la tienda. Se crea la guía y al cliente le llega el número.${alerta}`);
+        if (pide) return pide;
+        return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/despachar`, {})) };
+      }
+      if (a.proveedor === 'dropi') {
+        const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente} a ${o.ciudad} por Dropi con ${a.transportadora}. Se crea la guía y al cliente le llega el número.${alerta}`);
+        if (pide) return pide;
+        return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/dropi/crear`, { transportadora: a.transportadora, recaudo: true })) };
+      }
+      // Effi: ¿ya tiene remisión vigente sin guía? Entonces solo falta la guía.
+      const conRemision = !!txt(o.effi_remision) && !/anulada/i.test(txt(o.effi_remision));
+      const guiaHecha = !!pj<Record<string, unknown>>(txt(o.effi_guia), {}).id;
+      if (conRemision && guiaHecha) fallo(`El pedido DF-${o.numero} ya tiene la guía creada en Effi; el número lo pone la transportadora en unos minutos.`);
+      const cfg = (await import('./effiApi.js')).cfgEffi(s.storeId);
+      if (!cfg?.apiKey) fallo('Esta tienda no tiene Effi conectado (Integraciones → Effi).');
+      const guiaAuto = !!(cfg!.guia?.activa && cfg!.guia.transportadora && cfg!.guia.servicio && cfg!.guia.formaPagoFlete);
+      // Se arma la guía a mano (con la transportadora elegida) si la pidió, o si ya hay remisión, o si la tienda no tiene guía automática.
+      const manual = !!a.transportadora || conRemision || !guiaAuto;
+      if (!manual) {
+        const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente}${o.ciudad ? ` a ${o.ciudad}` : ''} por Effi con la transportadora configurada en la tienda. Se crea la remisión y la guía, y al cliente le llega el número. (Si quieres otra transportadora para este pedido, dímela y la cambio).${alerta}`);
+        if (pide) return pide;
+        return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/despachar`, {})) };
+      }
+      const plan = await planGuiaEffi(s, o, a);
+      const pide = confirmar(a, `${conRemision ? `Crear la guía del pedido DF-${o.numero} (ya tiene la remisión ${txt(o.effi_remision)} en Effi)` : `Despachar el pedido DF-${o.numero} por Effi`} de ${o.cliente}${o.ciudad ? ` a ${o.ciudad}` : ''} ${plan.texto} Al cliente le llega el número de guía.${alerta}`);
       if (pide) return pide;
-      if (a.proveedor === 'dropi') return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/dropi/crear`, { transportadora: a.transportadora, recaudo: true })) };
-      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/despachar`, {})) };
+      let remision = txt(o.effi_remision);
+      if (!conRemision) {
+        const r = await api(s, 'POST', `/orders/${o.id}/effi/despachar`, { sinGuia: true, remitente: plan.remitente, recordar: plan.recordar });
+        remision = txt(r.remision);
+        // Ya tenía guía (otra persona la hizo mientras tanto): no se hace otra.
+        if (r.guiaCreada) return { ok: true, ...r };
+      }
+      try {
+        const g = await api(s, 'POST', `/orders/${o.id}/effi/guia`, {
+          transportadora: plan.transportadora, servicio: plan.servicio, formaPagoFlete: plan.formaPagoFlete, remitente: plan.remitente, recordar: plan.recordar, ...plan.medidas,
+        });
+        return { ok: true, remision, ...g };
+      } catch (e) {
+        // La remisión sí quedó: la guía se puede volver a intentar (con esta u otra transportadora).
+        return fallo(`${remision ? `La remisión ${remision} quedó creada en Effi, pero la guía no: ` : 'La guía no se creó: '}${(e as Error).message} Puedes intentarlo otra vez (con la misma u otra transportadora) y solo se crea la guía.`);
+      }
+    },
+  },
+  {
+    nombre: 'vincular_effi', titulo: 'Vincular variantes con artículos de Effi', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Revisa y corrige con qué artículo de Effi sale cada variante de un producto (p. ej. «L · 10 Boxers» de Shopify ↔ «Surtidos · L» en Effi). Sin «cambios» muestra cada variante con su vínculo actual, el sugerido y el estado (ok, cambiar, revisar, sin); con «buscar» busca artículos en Effi. Con «cambios» o «aplicar_sugeridos» los guarda (pide confirmación). Úsala cuando un pedido no se puede despachar a Effi porque una variante no está vinculada; después vuelve a despachar.',
+    props: {
+      ...P_TIENDA,
+      producto: { type: 'string', description: 'Nombre o id del producto en DealFlow.' },
+      pedido: { type: 'string', description: 'En vez del producto: número del pedido (DF-123) para revisar los productos que lleva.' },
+      buscar: { type: 'string', description: 'Texto o id para buscar artículos en Effi (ej. «boxer surtido L» o «1234»).' },
+      cambios: { type: 'array', items: { type: 'object' }, description: 'Vínculos a guardar: [{ "variante": "L · 10 Boxers" (nombre o id de la variante), "articulo_effi": "1234" (id del artículo en Effi; vacío = quitar el vínculo) }].' },
+      aplicar_sugeridos: { type: 'boolean', description: 'true = guardar el vínculo sugerido en todas las variantes que están en «cambiar» o «sin vínculo» y tienen sugerido.' },
+      ...P_CONFIRMADO,
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'productos_editar');
+      // Productos a revisar: el pedido o el que se nombró.
+      let pids: string[] = [];
+      if (a.producto) pids = [txt(productoDe(s, a.producto).id)];
+      else if (a.pedido) {
+        const o = pedidoDe(s, a.pedido);
+        pids = (db.prepare("SELECT DISTINCT product_id FROM order_items WHERE order_id = ? AND COALESCE(product_id,'') != ''").all(txt(o.id)) as { product_id: string }[]).map((x) => x.product_id).slice(0, 5);
+        if (!pids.length) fallo(`Los productos del pedido DF-${o.numero} no están enlazados a productos de la tienda. Corrígelos primero con corregir_variante_pedido.`);
+      }
+      const encontrados = a.buscar ? await api(s, 'GET', `/effi-api/articulos/buscar?q=${encodeURIComponent(txt(a.buscar))}`) : null;
+      const arts = encontrados ? ((encontrados.articulos || []) as { id: string; descripcion: string; referencia: string; stock: number | null }[]).slice(0, 25).map((x) => ({ id: x.id, articulo: x.descripcion, referencia: x.referencia, stock: x.stock })) : undefined;
+      if (!pids.length) {
+        if (!arts) fallo('Dime el producto (o el pedido) a revisar, o qué buscar en Effi.');
+        return { articulosEffi: arts };
+      }
+      type Fila = { variantId: string; label: string; actual: { id: string; descripcion: string; stock: number | null } | null; sugerido: { id: string; descripcion: string; stock: number | null } | null; estado: string };
+      const revisiones = [] as { id: string; producto: string; filas: Fila[] }[];
+      for (const id of pids) {
+        const r = await api(s, 'GET', `/effi-api/producto/${encodeURIComponent(id)}/vinculos`) as { producto: string; filas: Fila[] };
+        revisiones.push({ id, producto: r.producto, filas: r.filas || [] });
+      }
+      const ver = () => revisiones.map((r) => ({
+        producto: r.producto, productoId: r.id,
+        variantes: r.filas.map((f) => ({ variante: f.label, varianteId: f.variantId, estado: f.estado,
+          vinculadaA: f.actual ? `#${f.actual.id} ${f.actual.descripcion}${f.actual.stock != null ? ` (stock ${f.actual.stock})` : ''}` : 'sin vínculo',
+          sugerido: f.sugerido ? `#${f.sugerido.id} ${f.sugerido.descripcion}${f.sugerido.stock != null ? ` (stock ${f.sugerido.stock})` : ''}` : null })),
+      }));
+      const lista = Array.isArray(a.cambios) ? (a.cambios as Record<string, unknown>[]) : [];
+      if (!lista.length && a.aplicar_sugeridos !== true) return { productos: ver(), ...(arts ? { articulosEffi: arts } : {}) };
+      // Arma los cambios por producto.
+      const porProducto = new Map<string, { variantId: string; effiId: string; texto: string }[]>();
+      const poner = (pid: string, c: { variantId: string; effiId: string; texto: string }) => porProducto.set(pid, [...(porProducto.get(pid) || []), c]);
+      if (a.aplicar_sugeridos === true) {
+        for (const r of revisiones) for (const f of r.filas) {
+          if (f.sugerido && (f.estado === 'cambiar' || f.estado === 'sin' || !f.actual)) poner(r.id, { variantId: f.variantId, effiId: f.sugerido.id, texto: `${r.producto} «${f.label}» → #${f.sugerido.id} ${f.sugerido.descripcion}` });
+        }
+      }
+      for (const c of lista) {
+        const q = normal(c.variante);
+        const cand = revisiones.flatMap((r) => r.filas.map((f) => ({ r, f }))).filter(({ f }) => f.variantId === txt(c.variante) || normal(f.label) === q);
+        const parecidas = cand.length ? cand : revisiones.flatMap((r) => r.filas.map((f) => ({ r, f }))).filter(({ f }) => q && normal(f.label).includes(q));
+        if (parecidas.length !== 1) fallo(`${parecidas.length ? 'Varias variantes coinciden' : 'No encontré la variante'} «${txt(c.variante)}». Variantes: ${revisiones.flatMap((r) => r.filas.map((f) => f.label)).join(' · ')}.`);
+        const { r, f } = parecidas[0];
+        const effiId = txt(c.articulo_effi).replace(/\D/g, '');
+        poner(r.id, { variantId: f.variantId, effiId, texto: `${r.producto} «${f.label}» → ${effiId ? `artículo #${effiId}` : 'sin vínculo (se quita)'}` });
+      }
+      const todos = [...porProducto.values()].flat();
+      if (!todos.length) return { nadaQueCambiar: true, productos: ver() };
+      // Que los artículos existan en Effi antes de pedir el sí.
+      const effiMod = await import('./effiApi.js');
+      for (const c of todos) {
+        if (!c.effiId) continue;
+        const art = await effiMod.verArticuloEffi(s.storeId, c.effiId);
+        if (!art) fallo(`En Effi no existe el artículo #${c.effiId} (o la API key no lo ve). Búscalo con «buscar».`);
+        c.texto = c.texto.replace(`artículo #${c.effiId}`, `#${c.effiId} ${art!.descripcion}${art!.stock != null ? ` (stock ${art!.stock})` : ''}`);
+      }
+      const pide = confirmar(a, `Guardar ${todos.length} vínculo(s) con Effi:\n- ${todos.map((c) => c.texto).join('\n- ')}\nLos próximos envíos a Effi de esas variantes saldrán con ese artículo.`);
+      if (pide) return pide;
+      let n = 0;
+      for (const [pid, cambios] of porProducto) {
+        const r = await api(s, 'POST', `/effi-api/producto/${encodeURIComponent(pid)}/vinculos`, { cambios: cambios.map((c) => ({ variantId: c.variantId, effiId: c.effiId })) });
+        n += Number(r.cambios) || 0;
+      }
+      return { ok: true, vinculosGuardados: n, siguiente: 'Ya puedes volver a despachar los pedidos de esas variantes.' };
+    },
+  },
+  {
+    nombre: 'corregir_variante_pedido', titulo: 'Corregir la variante de un producto del pedido', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Cambia la talla/color (variante) de un producto dentro de un pedido, como el selector del pedido en el panel. Úsala cuando el pedido trae una variante que no existe en el producto (p. ej. de Shopify) o el cliente pidió otra. Sin «variante» muestra los productos del pedido y las variantes que hay. No le avisa nada al cliente.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' },
+      producto_del_pedido: { type: 'string', description: 'Cuál producto del pedido (como aparece en el pedido). Si el pedido tiene uno solo, no hace falta.' },
+      variante: { type: 'string', description: 'La variante correcta (como se llama en el producto, ej. «L · Surtidos») o su id.' },
+      producto: { type: 'string', description: 'Opcional: el producto correcto de la tienda, si el del pedido quedó enlazado a otro.' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const o = pedidoDe(s, a.pedido);
+      if (o.guia || (txt(o.effi_remision) && !/anulada/i.test(txt(o.effi_remision)))) fallo(`El pedido DF-${o.numero} ya salió a ${txt(o.effi_remision) ? 'Effi' : 'la transportadora'}: para cambiar el producto primero hay que anular el envío (anular_envio_effi).`);
+      const items = db.prepare("SELECT id, qty, nombre, COALESCE(product_id,'') product_id, COALESCE(variant_id,'') variant_id FROM order_items WHERE order_id = ?").all(txt(o.id)) as { id: string; qty: number; nombre: string; product_id: string; variant_id: string }[];
+      if (!items.length) fallo('El pedido no tiene productos.');
+      const faltan = ((await api(s, 'GET', `/orders/${o.id}/variantes-faltantes`)).faltan || []) as { itemId: string; producto: string; opciones: { variantId: string; label: string }[] }[];
+      const varsDe = (pid: string) => (pid ? db.prepare('SELECT id, label FROM variants WHERE product_id = ? ORDER BY label').all(pid) as { id: string; label: string }[] : []);
+      const pidDe = (it: typeof items[number]) => it.product_id || txt((db.prepare('SELECT id FROM products WHERE store_id = ? AND nombre = ?').get(s.storeId, faltan.find((f) => f.itemId === it.id)?.producto || '') as { id: string } | undefined)?.id);
+      if (!a.variante) {
+        return { pedido: `DF-${o.numero}`, productos: items.map((it) => ({
+          producto: it.nombre, cantidad: it.qty, varianteNoExiste: faltan.some((f) => f.itemId === it.id),
+          variantesDisponibles: (varsDe(pidDe(it)).length ? varsDe(pidDe(it)).map((v) => v.label) : faltan.find((f) => f.itemId === it.id)?.opciones.map((v) => v.label)) || [],
+        })) };
+      }
+      let it = items[0];
+      if (items.length > 1) {
+        if (!a.producto_del_pedido) fallo(`El pedido tiene varios productos: ${items.map((x) => x.nombre).join(' · ')}. Dime cuál.`);
+        it = elegirOpcion(items.map((x) => ({ ...x, id: x.id, nombre: x.nombre })), txt(a.producto_del_pedido), 'los productos del pedido');
+      }
+      const pid = a.producto ? txt(productoDe(s, a.producto).id) : pidDe(it);
+      const vars = varsDe(pid);
+      if (!vars.length) fallo(`No sé a qué producto de la tienda corresponde «${it.nombre}». Dime el producto correcto (parámetro «producto»).`);
+      const v = elegirOpcion(vars.map((x) => ({ id: x.id, nombre: x.label })), txt(a.variante), 'las variantes del producto');
+      const pide = confirmar(a, `En el pedido DF-${o.numero}: cambiar «${it.nombre}» por la variante «${v.nombre}».`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/orders/${o.id}/items/${it.id}/variante`, { variantId: v.id });
+      return { ok: true, ahoraDice: r.nombre };
+    },
+  },
+  {
+    nombre: 'anular_envio_effi', titulo: 'Anular el envío de un pedido en Effi', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Anula en Effi la guía y la remisión de un pedido (como el botón «Anular en Effi» del pedido), para corregirlo y volver a despacharlo (p. ej. con otra transportadora). Si la transportadora ya recogió el paquete, Effi no deja anular.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, motivo: { type: 'string', description: 'Por qué se anula (queda en Effi).' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      if (!txt(o.effi_remision) || /anulada/i.test(txt(o.effi_remision))) fallo(`El pedido DF-${o.numero} no tiene un envío vigente en Effi.`);
+      const pide = confirmar(a, `Anular en Effi el envío del pedido DF-${o.numero} de ${o.cliente}: la remisión ${txt(o.effi_remision)}${o.guia ? ` y la guía ${txt(o.guia)}${o.transportadora ? ` de ${txt(o.transportadora)}` : ''}` : ''}. Después se puede volver a despachar.${a.motivo ? ` Motivo: ${txt(a.motivo)}.` : ''}`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/anular`, { motivo: txt(a.motivo) })) };
+    },
+  },
+  {
+    nombre: 'poner_guia_a_mano', titulo: 'Poner la guía de un pedido a mano', tipo: 'cliente', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Pone el número de guía de un pedido que se despachó por fuera (como «Guía manual» en el pedido) y, si quieres, se la manda al cliente por WhatsApp.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' },
+      guia: { type: 'string', description: 'Número de guía.' }, transportadora: { type: 'string', description: 'Transportadora (ej. Servientrega).' },
+      avisar_cliente: { type: 'boolean', description: 'Mandarle la guía al cliente (por defecto sí).' }, ...P_CONFIRMADO,
+    },
+    requeridos: ['pedido', 'guia'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      const avisar = a.avisar_cliente !== false;
+      const pide = confirmar(a, `Poner en el pedido DF-${o.numero} de ${o.cliente} la guía ${txt(a.guia)}${a.transportadora ? ` de ${txt(a.transportadora)}` : ''}${o.guia ? ` (reemplaza la ${txt(o.guia)})` : ''}.${avisar ? ' Al cliente le llega el número por WhatsApp.' : ' No se le avisa al cliente.'}`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/guia-manual`, { guia: a.guia, transportadora: a.transportadora || '', avisar })) };
+    },
+  },
+  {
+    nombre: 'reenviar_guia', titulo: 'Reenviarle la guía al cliente o al proveedor', tipo: 'cliente', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Vuelve a mandar la guía del pedido (número e imagen/PDF) al cliente por WhatsApp, o al proveedor/bodega que lo despacha.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, a_quien: { type: 'string', enum: ['cliente', 'proveedor'], description: 'A quién (por defecto el cliente).' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      if (!o.guia) fallo(`El pedido DF-${o.numero} todavía no tiene guía.`);
+      const prov = a.a_quien === 'proveedor';
+      const pide = confirmar(a, `Reenviar la guía ${txt(o.guia)} del pedido DF-${o.numero} ${prov ? 'al proveedor que lo despacha' : `a ${o.cliente} por WhatsApp`}.`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/${prov ? 'proveedor/reenviar' : 'guia-enviar'}`, {})) };
+    },
+  },
+  {
+    nombre: 'actualizar_envio', titulo: 'Actualizar el estado del envío', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Le pregunta ya a Effi/Skydropx/Dropi cómo va el envío del pedido y actualiza su estado en DealFlow (como «Actualizar» en el pedido).',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' } },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/despachar/sync`, {})) };
+    },
+  },
+  {
+    nombre: 'registrar_devolucion_effi', titulo: 'Registrar la devolución en Effi', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Registra en Effi la devolución de un pedido que volvió (para que el inventario y la cuenta queden bien), como el botón del pedido.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      const pide = confirmar(a, `Registrar en Effi la devolución del pedido DF-${o.numero} de ${o.cliente} (estado actual: ${txt(o.estado)}).`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/devolucion-effi`, {})) };
+    },
+  },
+  {
+    nombre: 'pedidos_repetidos', titulo: 'Pedidos repetidos', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Lista los pedidos que parecen repetidos (mismo cliente y productos) y, con «accion», cancela el repetido o marca que no es repetido.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'El pedido repetido (DF-123), para usar con «accion».' },
+      accion: { type: 'string', enum: ['cancelar', 'no_es_repetido'], description: 'Qué hacer con ese pedido.' }, ...P_CONFIRMADO,
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      if (!a.accion) {
+        const pares = ((await api(s, 'GET', '/pedidos-repetidos')).pares || []) as { repetido: Record<string, unknown>; original: Record<string, unknown>; cliente: string; tel: string }[];
+        return { pares: pares.slice(0, 40).map((p) => ({ cliente: p.cliente, tel: p.tel, repetido: `DF-${p.repetido.numero} (${p.repetido.estado}, ${pesos(p.repetido.total)}) ${p.repetido.items}`, original: `DF-${p.original.numero} (${p.original.estado}${p.original.guia ? `, guía ${p.original.guia}` : ''})` })) };
+      }
+      const o = pedidoDe(s, a.pedido);
+      const cancelar = a.accion === 'cancelar';
+      const pide = confirmar(a, cancelar ? `Cancelar el pedido DF-${o.numero} de ${o.cliente} por estar repetido.` : `Marcar que el pedido DF-${o.numero} de ${o.cliente} NO es repetido (deja de aparecer en la lista).`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/pedidos-repetidos/${o.id}/${cancelar ? 'cancelar' : 'no-es'}`, {})) };
+    },
+  },
+  {
+    nombre: 'eliminar_pedido', titulo: 'Eliminar un pedido', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Borra un pedido de DealFlow (como «Eliminar» en el pedido). No se puede deshacer; si vino de Shopify, no se vuelve a importar. Si solo no va, mejor cambiarlo a Cancelado.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const o = pedidoDe(s, a.pedido);
+      if (o.guia || (txt(o.effi_remision) && !/anulada/i.test(txt(o.effi_remision)))) fallo(`El pedido DF-${o.numero} ya tiene envío (${txt(o.guia) || txt(o.effi_remision)}). Anula primero el envío o cámbialo a Cancelado.`);
+      const pide = confirmar(a, `ELIMINAR para siempre el pedido DF-${o.numero} de ${o.cliente} (${pesos(o.total)}, ${txt(o.estado)}). No se puede deshacer.`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'DELETE', `/orders/${o.id}`)) };
+    },
+  },
+  {
+    nombre: 'bloquear_chat', titulo: 'Bloquear o desbloquear un contacto', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Bloquea a un contacto (spam, groserías, estafas): el bot deja de responderle. O lo desbloquea.',
+    props: { ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' }, bloquear: { type: 'boolean', description: 'true bloquea (por defecto), false desbloquea.' }, ...P_CONFIRMADO },
+    requeridos: ['chat'],
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const l = chatDe(s, a.chat);
+      const bloquear = a.bloquear !== false;
+      const pide = confirmar(a, `${bloquear ? 'Bloquear' : 'Desbloquear'} a ${l.nombre} (${l.tel}).`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/leads/${l.id}/${bloquear ? 'bloquear' : 'desbloquear'}`, {})) };
+    },
+  },
+  {
+    nombre: 'comentarios', titulo: 'Comentarios de Facebook e Instagram', tipo: 'cliente', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Lista los comentarios de las publicaciones y anuncios (por defecto los nuevos sin responder). Con «comentario» y «responder» / «privado» les contesta en público o por mensaje privado; con «accion» los oculta, los muestra o los ignora.',
+    props: {
+      ...P_TIENDA, estado: { type: 'string', enum: ['nuevo', 'respondido', 'oculto', 'ignorado'], description: 'Cuáles listar (por defecto «nuevo»).' },
+      comentario: { type: 'string', description: 'Id del comentario a gestionar.' },
+      responder: { type: 'string', description: 'Respuesta pública.' }, privado: { type: 'string', description: 'Mensaje privado a quien comentó.' },
+      accion: { type: 'string', enum: ['ocultar', 'mostrar', 'ignorar'], description: 'Ocultar, volver a mostrar o ignorar el comentario.' }, ...P_CONFIRMADO,
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      if (!a.comentario) {
+        const r = await api(s, 'GET', `/comentarios?estado=${encodeURIComponent(txt(a.estado) || 'nuevo')}`) as { comentarios?: Record<string, unknown>[]; resumen?: unknown };
+        return { resumen: r.resumen, comentarios: (r.comentarios || []).slice(0, 40).map((c) => ({ id: c.id, canal: c.canal, autor: c.autor, texto: c.texto, publicacion: txt(c.postTexto).slice(0, 80), deAnuncio: !!c.adId, estado: c.estado, respuesta: c.respuesta || undefined, fecha: horaCO(c.creado) })) };
+      }
+      const c = db.prepare('SELECT autor, texto FROM comentarios WHERE store_id = ? AND id = ?').get(s.storeId, txt(a.comentario)) as { autor: string; texto: string } | undefined;
+      if (!c) fallo('No encontré ese comentario. Lístalos primero.');
+      if (!a.responder && !a.privado && !a.accion) fallo('Dime qué hacer: «responder», «privado» o «accion».');
+      const partes = [a.responder ? `responder en público «${txt(a.responder)}»` : '', a.privado ? `mandarle por privado «${txt(a.privado)}»` : '', a.accion ? `${txt(a.accion)} el comentario` : ''].filter(Boolean).join(', ');
+      const pide = confirmar(a, `Al comentario de ${c!.autor} («${c!.texto.slice(0, 120)}»): ${partes}.`);
+      if (pide) return pide;
+      if (a.responder || a.privado) await api(s, 'POST', `/comentarios/${encodeURIComponent(txt(a.comentario))}/responder`, { texto: a.responder || '', privado: a.privado || '' });
+      if (a.accion === 'ignorar') await api(s, 'POST', `/comentarios/${encodeURIComponent(txt(a.comentario))}/ignorar`, { ignorar: true });
+      else if (a.accion) await api(s, 'POST', `/comentarios/${encodeURIComponent(txt(a.comentario))}/ocultar`, { ocultar: a.accion === 'ocultar' });
+      return { ok: true };
     },
   },
   {
@@ -772,6 +1156,74 @@ export const HERRAMIENTAS: Herramienta[] = [
       const r = await api(s, 'POST', `/leads/${l.id}/messages`, { texto: mensaje });
       if (proactivo && r.enviadoPorWhatsapp !== false) calidad.contarProactivo(s.storeId, txt(l.tel), 'recordatorio');
       return { ok: true, enviado: r.enviadoPorWhatsapp !== false, aviso: r.aviso || undefined };
+    },
+  },
+  {
+    nombre: 'enviar_plantilla', titulo: 'Enviar una plantilla aprobada a un cliente', tipo: 'cliente', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Envía a UN cliente la plantilla de WhatsApp aprobada por Meta que la persona elija (como «Enviar plantilla» en el chat del panel). Sirve aunque hayan pasado más de 24 h. Las variables se llenan solas con los datos reales del chat y su pedido (nombre, guía, dirección de la oficina…); las que mandes en «variables» reemplazan a esas. Sin «plantilla» lista las aprobadas. Si el cliente no tiene chat, con «celular» se inicia la conversación. Cuida el número: máximo 2 mensajes proactivos por cliente al día y nada de 9 p. m. a 7 a. m.',
+    props: {
+      ...P_TIENDA,
+      chat: { type: 'string', description: 'Id del chat, celular o nombre del cliente.' },
+      pedido: { type: 'string', description: 'En vez del chat: el pedido (DF-123); se usa el chat de su cliente.' },
+      celular: { type: 'string', description: 'Si el cliente no tiene chat en DealFlow: su celular, para iniciar la conversación con la plantilla.' },
+      nombre_cliente: { type: 'string', description: 'Con «celular»: el nombre del cliente nuevo.' },
+      plantilla: { type: 'string', description: 'Nombre o id de la plantilla aprobada (ver plantillas_whatsapp).' },
+      variables: { type: 'array', items: { type: 'string' }, description: 'Opcional: valores de {{1}}, {{2}}… en orden. Vacío = se llena solo con los datos del cliente.' },
+      bot_atiende: { type: 'boolean', description: 'Quién atiende lo que responda el cliente: true (por defecto) el bot; false, el equipo.' },
+      ...P_CONFIRMADO,
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      type Plantilla = { id: string; nombre: string; categoria: string; cuerpo: string; encabezado: string; variables: number; campos: string[] };
+      const todas = ((await api(s, 'GET', '/plantillas-aprobadas')).plantillas || []) as Plantilla[];
+      if (!todas.length) fallo('Esta tienda no tiene plantillas aprobadas por Meta todavía.');
+      if (!a.plantilla) return { plantillas: todas.map((p) => ({ nombre: p.nombre, categoria: p.categoria, variables: p.variables, texto: p.cuerpo.slice(0, 220) })) };
+      const p = elegirOpcion(todas, txt(a.plantilla), 'las plantillas aprobadas');
+      // A quién: el chat, el chat del cliente del pedido, o un celular nuevo.
+      let l: Record<string, unknown> | undefined;
+      let o: Record<string, unknown> | undefined;
+      if (a.chat) l = chatDe(s, a.chat);
+      else if (a.pedido) {
+        o = pedidoDe(s, a.pedido);
+        l = (db.prepare('SELECT * FROM leads WHERE store_id = ? AND id = ?').get(s.storeId, txt(o.lead_id))
+          || (diez(o.tel).length >= 7 ? db.prepare(`SELECT * FROM leads WHERE store_id = ? AND ${TEL10('tel')} = ? ORDER BY ult_at DESC LIMIT 1`).get(s.storeId, diez(o.tel)) : undefined)) as Record<string, unknown> | undefined;
+      }
+      const telNuevo = !l ? diez(a.celular || o?.tel) : '';
+      if (!l && telNuevo.length < 10) fallo(a.pedido ? `El cliente del pedido DF-${o!.numero} no tiene chat en DealFlow ni un celular válido. Dame su celular.` : 'Dime el chat, el pedido o el celular del cliente.');
+      const tel = l ? txt(l.tel) : telNuevo;
+      const nombre = l ? txt(l.nombre) : txt(a.nombre_cliente || o?.cliente) || tel;
+      if (!l) exigir(s, 'iniciar_conversacion');
+      // Reglas del número (las mismas de responder_chat).
+      if (l && Number(l.no_contactar)) fallo('Este cliente pidió que no le escribamos. No se le envía nada.');
+      if (esDeNoche()) fallo('Entre 9 p. m. y 7 a. m. no se le escribe a un cliente con plantilla. Hazlo desde las 7 a. m.');
+      const calidad = await import('./calidad.js');
+      const esMarketing = /marketing/i.test(p.categoria);
+      if (esMarketing && calidad.frenoActivo(s.storeId)) fallo(`No se envía: ${calidad.MOTIVO_FRENO}. Las plantillas de avisos de pedido sí se pueden mandar.`);
+      const puede = calidad.puedeEscribirle(s.storeId, tel, l ? txt(l.id) : null);
+      if (!puede.ok) fallo(`No se envía: ${puede.motivo}.`);
+      const ya = (db.prepare("SELECT args FROM ia_acciones WHERE store_id = ? AND herramienta = 'enviar_plantilla' AND ok = 1 AND created_at > datetime('now','-12 hours')").all(s.storeId) as { args: string }[])
+        .map((r) => pj<Record<string, unknown>>(r.args, {})).some((r) => normal(r.plantilla) === normal(a.plantilla) && [txt(r.chat), txt(r.pedido), txt(r.celular)].some((x) => x && [txt(a.chat), txt(a.pedido), txt(a.celular)].includes(x)));
+      if (ya) fallo(`A este cliente ya se le mandó la plantilla «${p.nombre}» en las últimas 12 horas desde la IA.`);
+      // Variables: las del chat y su pedido; las que se manden ganan.
+      const dadas = (Array.isArray(a.variables) ? a.variables : []).map((x) => txt(x).trim());
+      let params: string[] = [];
+      if (l) params = (((await api(s, 'GET', `/leads/${l.id}/plantilla-datos?plantillaId=${encodeURIComponent(p.id)}`)).params || []) as string[]).map(txt);
+      params = Array.from({ length: p.variables }, (_, i) => dadas[i] || params[i] || '');
+      const faltan = params.map((v, i) => (v ? '' : `{{${i + 1}}}${p.campos?.[i] ? ` (${p.campos[i]})` : ''}`)).filter(Boolean);
+      if (faltan.length) fallo(`Falta llenar ${faltan.join(', ')} de «${p.nombre}»: no está en el chat ni en su pedido. Mándalo en «variables».`);
+      const texto = p.cuerpo.replace(/\{\{(\d+)\}\}/g, (_m, n) => params[Number(n) - 1] || `{{${n}}}`);
+      const bot = a.bot_atiende !== false;
+      const pide = confirmar(a, `Enviarle a ${nombre} (${tel})${l ? '' : ', que no tiene chat en DealFlow (se crea),'} la plantilla «${p.nombre}»:\n«${texto}»\nLo que responda lo atiende ${bot ? 'el bot' : 'el equipo'}. Cuenta como mensaje proactivo (máximo 2 al día por cliente).`);
+      if (pide) return pide;
+      if (l) {
+        await api(s, 'POST', `/leads/${l.id}/enviar-plantilla`, { plantillaId: p.id, params, asistente: bot });
+      } else {
+        const r = await api(s, 'POST', '/leads/iniciar-plantilla', { plantillaId: p.id, contactos: [{ tel: telNuevo, nombre }], params, asistente: bot });
+        const x = ((r.resultados || []) as { ok: boolean; error?: string }[])[0];
+        if (!x?.ok) fallo(x?.error || 'WhatsApp no envió la plantilla.');
+      }
+      calidad.contarProactivo(s.storeId, tel, esMarketing ? 'remarketing' : 'novedad');
+      return { ok: true, enviada: p.nombre, a: nombre, texto };
     },
   },
   {
@@ -1299,8 +1751,8 @@ Si la landing no existe, créala primero con crear_landing. Queda como está (pu
 
 // ── Ejecución ──────────────────────────────────────────────────────────────────────────────────────
 /** Herramientas que puede ver este usuario (las del equipo solo para el equipo, las de super solo para él). */
-export function herramientasPara(user: AuthUser): Herramienta[] {
-  return HERRAMIENTAS.filter((h) => h.alcance === 'tienda' ? (!!user.storeId || esEquipo(user)) : h.alcance === 'equipo' ? esEquipo(user) : user.role === 'SUPERADMIN');
+export function herramientasPara(user: AuthUser, via: CtxHerramienta['via'] = 'mcp'): Herramienta[] {
+  return HERRAMIENTAS.filter((h) => (via === 'mcp' || !h.soloMcp)).filter((h) => h.alcance === 'tienda' ? (!!user.storeId || esEquipo(user)) : h.alcance === 'equipo' ? esEquipo(user) : user.role === 'SUPERADMIN');
 }
 
 /** Esquema JSON de los parámetros (lo mismo para MCP y para SKY). */
@@ -1320,7 +1772,7 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_ia_acciones_store ON ia_acciones(store_i
 
 /** Ejecuta una herramienta y devuelve el resultado o un error claro (nunca lanza). */
 export async function ejecutarHerramienta(nombre: string, args: Record<string, unknown>, ctx: CtxHerramienta): Promise<{ ok: true; resultado: unknown } | { ok: false; error: string }> {
-  const h = herramientasPara(ctx.user).find((x) => x.nombre === nombre);
+  const h = herramientasPara(ctx.user, ctx.via).find((x) => x.nombre === nombre);
   if (!h) return { ok: false, error: `La herramienta «${nombre}» no existe o no la puedes usar.` };
   let storeId = '';
   try {

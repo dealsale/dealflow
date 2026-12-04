@@ -2128,7 +2128,7 @@ export function repetidoEnEffi(storeId: string, orderId: string): { id: string; 
   return igual ? { id: igual.id, numero: `DF-${igual.numero}`, remision: igual.effi_remision } : null;
 }
 
-export function despacharEffi(storeId: string, orderId: string, reintento = false, convenioForzado = '', remitenteElegido = '', recordar = false, opts: { auto?: boolean } = {}): Promise<ResultadoEffi | { error: string }> {
+export function despacharEffi(storeId: string, orderId: string, reintento = false, convenioForzado = '', remitenteElegido = '', recordar = false, opts: { auto?: boolean; sinGuia?: boolean } = {}): Promise<ResultadoEffi | { error: string }> {
   // 1) Un envío a la vez por pedido: si ya hay uno en curso, se espera ESE (no se manda otro).
   const k = `${storeId}|${orderId}`;
   const enCurso = enviandoEffi.get(k);
@@ -2150,12 +2150,12 @@ export function despacharEffi(storeId: string, orderId: string, reintento = fals
       return Promise.resolve({ error: `El producto se despacha por ${otro}: genera la guía desde el pedido.` });
     }
   }
-  const p = despacharEffiConCandado(storeId, orderId, reintento, convenioForzado, remitenteElegido, recordar, !!opts.auto).finally(() => enviandoEffi.delete(k));
+  const p = despacharEffiConCandado(storeId, orderId, reintento, convenioForzado, remitenteElegido, recordar, !!opts.auto, !!opts.sinGuia).finally(() => enviandoEffi.delete(k));
   enviandoEffi.set(k, p);
   return p;
 }
 
-function despacharEffiConCandado(storeId: string, orderId: string, reintento: boolean, convenioForzado: string, remitenteElegido: string, recordar: boolean, auto: boolean): Promise<ResultadoEffi | { error: string }> {
+function despacharEffiConCandado(storeId: string, orderId: string, reintento: boolean, convenioForzado: string, remitenteElegido: string, recordar: boolean, auto: boolean, sinGuia = false): Promise<ResultadoEffi | { error: string }> {
   return conPedido(storeId, orderId, async () => {
     const o = db.prepare('SELECT numero, effi_remision, effi_doc, effi_intento, effi_guia, guia, transportadora FROM orders WHERE id = ? AND store_id = ?').get(orderId, storeId) as Fila | undefined;
     if (!o) return { error: 'Pedido no encontrado.' };
@@ -2214,7 +2214,7 @@ function despacharEffiConCandado(storeId: string, orderId: string, reintento: bo
       return { error: e };
     }
     trazar(storeId, orderId, { etapa: 'despacho', titulo: reintento ? 'Reenvío a Effi iniciado' : 'Envío a Effi iniciado' });
-    const r = await despacharEffiInterno(storeId, orderId, reintento, convenioForzado, remitenteElegido, recordar).catch(errorInterno);
+    const r = await despacharEffiInterno(storeId, orderId, reintento, convenioForzado, remitenteElegido, recordar, sinGuia).catch(errorInterno);
     // Si Effi no respondió (red caída, tiempo agotado), se anota: puede haber quedado creada allá.
     const sinRespuesta = 'error' in r && /No pudimos conectar con Effi/i.test(r.error);
     db.prepare('UPDATE orders SET effi_intento = ? WHERE id = ?').run(JSON.stringify({ at: Date.now(), sinRespuesta, auto }), orderId);
@@ -2224,8 +2224,11 @@ function despacharEffiConCandado(storeId: string, orderId: string, reintento: bo
   });
 }
 
-async function despacharEffiInterno(storeId: string, orderId: string, reintento = false, convenioForzado = '', remitenteElegido = '', recordar = false): Promise<ResultadoEffi | { error: string }> {
-  const c = cfgEffi(storeId)!;
+async function despacharEffiInterno(storeId: string, orderId: string, reintento = false, convenioForzado = '', remitenteElegido = '', recordar = false, sinGuia = false): Promise<ResultadoEffi | { error: string }> {
+  // sinGuia: la guía se crea aparte con la transportadora que se elija para ESTE pedido
+  // (como en el panel cuando la guía automática está apagada).
+  const c0 = cfgEffi(storeId)!;
+  const c = sinGuia ? { ...c0, guia: { ...c0.guia, activa: false } } : c0;
   const prep = await prepararRemision(storeId, orderId, reintento, 'despacho', convenioForzado);
   if ('error' in prep) return prep;
   const { body, o, ubic, avisos, productos } = prep;
