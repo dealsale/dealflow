@@ -77,6 +77,15 @@ export function setAuthCookie(res: Response, user: AuthUser, host?: string) {
   });
 }
 
+/** Nombre de la cookie de sesión (la usan las herramientas de IA para llamar a la API interna). */
+export const COOKIE_SESION = COOKIE;
+/** Sesión interna de 10 minutos para que el conector de Claude y SKY usen la API con los permisos de esa persona. */
+export function tokenInterno(user: AuthUser): string {
+  const { iat, exp, nbf, ...limpio } = user as AuthUser & { iat?: number; exp?: number; nbf?: number };
+  void iat; void exp; void nbf;
+  return jwt.sign(limpio, JWT_SECRET, { expiresIn: '10m' });
+}
+
 export function clearAuthCookie(res: Response, host?: string) {
   try { res.setHeader('X-DF-Tienda-Cambio', ''); } catch { /* respuesta ya enviada */ }
   res.clearCookie(COOKIE, { domain: cookieDomain(host) });
@@ -85,6 +94,12 @@ export function clearAuthCookie(res: Response, host?: string) {
 /** Lo que cambia de tienda (entrar, salir, cambiar, iniciar sesión) se permite desde cualquier pestaña. */
 const CAMBIAN_TIENDA = /^\/api\/(auth\/|cambiar-tienda\/|crear-tienda$|admin\/stores\/[^/]+\/impersonate$|superadmin\/biblioteca\/(entrar$|[^/]+\/editar$))/;
 
+/** La sesión del panel (cookie) de esta petición, o null. Para páginas que no son de la API (permitir el conector de Claude). */
+export function sesionDeCookie(req: Request): AuthUser | null {
+  const token = req.cookies?.[COOKIE];
+  if (!token) return null;
+  try { return jwt.verify(token, JWT_SECRET) as AuthUser; } catch { return null; }
+}
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const token = req.cookies?.[COOKIE];
   if (!token) return res.status(401).json({ error: 'Inicia sesión para continuar.' });

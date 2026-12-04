@@ -1980,7 +1980,7 @@ api.post('/logistica/effi/actualizar', requireAuth, requireStore, async (req, re
 const frenoSoporte = new Map<string, number[]>();
 const contextoSoporte = (req: ExRequest, seccion: string) => {
   const st = req.user!.storeId ? db.prepare('SELECT nombre, plan FROM stores WHERE id = ?').get(req.user!.storeId) as { nombre: string; plan: string } | undefined : undefined;
-  return { userId: req.user!.id, nombre: req.user!.nombre, email: req.user!.email, rol: req.user!.role, storeId: req.user!.storeId || '', tienda: st?.nombre || '', plan: st?.plan || '', seccion: String(seccion || '').slice(0, 40) };
+  return { userId: req.user!.id, nombre: req.user!.nombre, email: req.user!.email, rol: req.user!.role, storeId: req.user!.storeId || '', tienda: st?.nombre || '', plan: st?.plan || '', seccion: String(seccion || '').slice(0, 40), usuario: req.user! };
 };
 api.get('/soporte/config', requireAuth, async (req, res) => {
   const { cfgSoporte, conectado } = await import('./soporteChat.js');
@@ -2179,6 +2179,17 @@ api.post('/soporte/chat', requireAuth, async (req, res) => {
   marcas.push(ahora); frenoSoporte.set(req.user!.id, marcas);
   const { preguntarSoporte } = await import('./soporteChat.js');
   const r = await preguntarSoporte(String(req.body?.mensaje || ''), String(req.body?.conversacion || '').slice(0, 200), contextoSoporte(req, String(req.body?.seccion || '')));
+  if ('error' in r) return res.status(400).json(r);
+  res.json(r);
+});
+// SKY por voz: la nota de voz se pasa a texto y el panel la envía como pregunta.
+api.post('/soporte/voz', requireAuth, async (req, res) => {
+  const ahora = Date.now();
+  const marcas = (frenoSoporte.get(req.user!.id) || []).filter((t) => ahora - t < 60e3);
+  if (marcas.length >= 20) return res.status(429).json({ error: 'Vas muy rápido. Espera un momento.' });
+  marcas.push(ahora); frenoSoporte.set(req.user!.id, marcas);
+  const { transcribirVozSky } = await import('./soporteChat.js');
+  const r = await transcribirVozSky(req.user!.storeId || '', String(req.body?.dataUrl || ''));
   if ('error' in r) return res.status(400).json(r);
   res.json(r);
 });

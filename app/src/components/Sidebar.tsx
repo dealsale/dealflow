@@ -186,6 +186,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
             {adminItem('cuentas', <IconCuentas />, 'Cuentas')}
             {adminItem('cupones', <Icono nombre="cupon" tam={17} grosor={1.8} />, 'Cupones')}
             {df.isSuperadmin && adminItem('referidos', <Icono nombre="regalo" tam={17} grosor={1.8} />, 'Referidos')}
+            {adminItem('claude', <Icono nombre="ia" tam={17} grosor={1.8} />, 'Claude y SKY')}
             {adminItem('biblioteca', <IconBiblioteca />, 'Biblioteca')}
             </>}
           </nav>

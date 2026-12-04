@@ -594,6 +594,21 @@ export interface PedidoReciente {
   pedido: { rowId: string; id: string; estado: string; confirmacion: string; total: number; cliente: string; tel: string; ciudad: string; departamento: string; direccion: string; guia: string; fecha: string; items: { qty: number; nombre: string; precio: number }[] } | null;
 }
 export const apiPedidoReciente = (leadId: string) => req<PedidoReciente>(`/api/leads/${encodeURIComponent(leadId)}/pedido-reciente`, 'GET');
+// Conector de Claude (MCP): dirección, conexiones, claves y lo que hizo la IA.
+export interface ConectorInfo {
+  url: string;
+  conexiones: { id: string; nombre: string; tipo: 'oauth' | 'clave'; creado: string; ultimo_uso: string | null; usos: number; tienda: string | null }[];
+  acciones: { via: 'mcp' | 'sky'; herramienta: string; ok: number; detalle: string; created_at: string }[];
+  herramientas: { nombre: string; titulo: string; tipo: 'leer' | 'cambiar' | 'cliente'; alcance: 'tienda' | 'equipo' | 'super' }[];
+  /** El equipo DealFlow entró a la tienda: ve lo mismo que el cliente. */
+  comoEquipo?: boolean;
+}
+// vista 'tienda' = lo que ve el cliente (Integraciones); 'equipo' = Administración.
+export const apiConector = (vista: 'tienda' | 'equipo') => req<ConectorInfo>(`/api/conector?vista=${vista}`, 'GET');
+export const apiCrearClaveConector = (nombre: string, vista: 'tienda' | 'equipo') => req<{ id: string; clave: string }>('/api/conector/claves', 'POST', { nombre, vista });
+export const apiQuitarConector = (id: string, vista: 'tienda' | 'equipo') => req<{ ok: true }>(`/api/conector/${encodeURIComponent(id)}?vista=${vista}`, 'DELETE');
+export const apiReporteDiario = () => req<{ activo: boolean; reporte: { lineas: string[] } }>('/api/reporte-diario', 'GET');
+export const apiGuardarReporteDiario = (activo: boolean, probar = false) => req<{ activo: boolean }>('/api/reporte-diario', 'PUT', { activo, probar });
 export const apiCrearDesdeResumen = (leadId: string) => req<{ ok: true; id: string; rowId: string }>(`/api/leads/${encodeURIComponent(leadId)}/crear-desde-resumen`, 'POST');
 export const apiConfirmarPedidoChat = (rowId: string, avisar = true) => req<{ ok: true; yaEstaba: boolean }>(`/api/orders/${encodeURIComponent(rowId)}/confirmar-chat`, 'POST', { avisar });
 export const apiExtraerPedido = (leadId: string) =>
@@ -1302,6 +1317,7 @@ export const apiSoporteContestar = (id: string) => reqBase<{ ok: true; quien: st
 export const apiSoporteRechazar = (id: string) => reqBase<{ ok: boolean }>(`/api/soporte/llamadas/${id}/rechazar`, 'POST');
 export const apiAdminSoporteConfig = (p: Partial<Pick<CfgLlamadas, 'activo' | 'semana' | 'cerrados' | 'aviso'>>) => req<{ cfg: CfgLlamadas; servicio: ServicioLlamadas }>('/api/admin/soporte/config', 'PUT', p);
 export const apiAdminSoportePausa = (p: { minutos?: number; restoDelDia?: boolean; motivo?: string }) => req<{ cfg: CfgLlamadas; servicio: ServicioLlamadas }>('/api/admin/soporte/pausa', 'POST', p);
+export const apiSoporteVoz = (dataUrl: string) => reqBase<{ texto: string }>('/api/soporte/voz', 'POST', { dataUrl });
 export const apiSoporteChat = (mensaje: string, conversacion: string, seccion: string) => reqBase<{ respuesta: string; conversacion: string }>('/api/soporte/chat', 'POST', { mensaje, conversacion, seccion });
 export interface CfgSoporteAdmin { activo: boolean; modo: 'deepseek' | 'dify' | 'webhook'; url: string; tokenPuesto: boolean; claveServidor: boolean; nombre: string; bienvenida: string; instrucciones: string; conectado: boolean; listo: boolean }
 export const apiAdminSoporte = () => req<CfgSoporteAdmin>('/api/admin/soporte-chat', 'GET');

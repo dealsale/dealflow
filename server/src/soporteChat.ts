@@ -13,13 +13,14 @@ import { db } from './db.js';
 import { randomUUID } from 'node:crypto';
 import { cifrarTexto, descifrarTexto } from './cifrado.js';
 import { contextoSky } from './skyBuscador.js';
+import type { AuthUser } from './auth.js';
 
 db.exec("CREATE TABLE IF NOT EXISTS config_global (clave TEXT PRIMARY KEY, valor TEXT NOT NULL DEFAULT '')");
 // Historial de las conversaciones con DeepSeek (Dify guarda el suyo).
 db.exec("CREATE TABLE IF NOT EXISTS soporte_conversaciones (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, mensajes TEXT NOT NULL DEFAULT '[]', actualizado INTEGER NOT NULL)");
 
 type Modo = 'deepseek' | 'dify' | 'webhook';
-export interface CfgSoporte { activo: boolean; modo: Modo; url: string; token: string; nombre: string; bienvenida: string; instrucciones: string }
+export interface CfgSoporte { activo: boolean; modo: Modo; url: string; token: string; nombre: string; bienvenida: string; instrucciones: string; /** SKY usa las herramientas de la tienda (por defecto sí). */ herramientas?: boolean }
 
 export const INSTRUCCIONES_SKY = `Eres SKY, el asistente de soporte de DealFlow. Hablas con dueños y equipos de tiendas en Colombia que venden por WhatsApp con pago contra entrega. Respondes en español, cercano y claro, en pocas líneas, con pasos numerados cuando expliques cómo hacer algo. Usa **negrita** para nombres de botones y secciones. No uses tablas ni HTML.
 
@@ -107,7 +108,34 @@ export function guardarCfgSoporte(b: Partial<CfgSoporte>): CfgSoporte {
 export const conectado = (c: CfgSoporte, storeId = '') => (c.modo === 'deepseek' ? !!(claveSkyTienda(storeId) || claveDeepseek(c)) : !!c.url);
 export const cfgSoportePublica = (c = cfgSoporte()) => ({ activo: c.activo, modo: c.modo, url: c.url, tokenPuesto: !!c.token, claveServidor: !!process.env.DEEPSEEK_API_KEY, nombre: c.nombre, bienvenida: c.bienvenida, instrucciones: c.instrucciones, conectado: conectado(c), listo: c.activo && conectado(c) });
 
-export interface ContextoSoporte { userId: string; nombre: string; email: string; rol: string; storeId: string; tienda: string; plan: string; seccion: string }
+export interface ContextoSoporte { userId: string; nombre: string; email: string; rol: string; storeId: string; tienda: string; plan: string; seccion: string; usuario?: AuthUser }
+
+/**
+ * SKY por voz: pasa a texto la nota de voz que grabó la persona en el panel. SKY es un servicio de
+ * DealFlow, así que usa la clave de OpenAI de DealFlow (OPENAI_API_KEY); si no hay, la de la tienda.
+ */
+export async function transcribirVozSky(storeId: string, dataUrl: string): Promise<{ texto: string } | { error: string }> {
+  const m = String(dataUrl || '').match(/^data:([^;,]+)[^,]*;base64,(.+)$/);
+  if (!m) return { error: 'No recibimos el audio.' };
+  const buffer = Buffer.from(m[2], 'base64');
+  if (buffer.length < 800) return { error: 'El audio quedó vacío. Mantén presionado y habla.' };
+  if (buffer.length > 8_000_000) return { error: 'El audio es muy largo. Máximo un par de minutos.' };
+  const { keyProveedor } = await import('./ai.js');
+  const key = process.env.OPENAI_API_KEY || (storeId ? keyProveedor(storeId, 'openai') : '');
+  if (!key) return { error: 'SKY todavía no puede escuchar notas de voz (falta la clave de OpenAI). Escríbele tu pregunta.' };
+  const mime = m[1] || 'audio/webm';
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(buffer)], { type: mime }), `voz.${ext}`);
+    form.append('model', process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1');
+    form.append('language', 'es');
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(60_000) });
+    if (!r.ok) { console.warn('[sky] transcripción falló', r.status, (await r.text().catch(() => '')).slice(0, 200)); return { error: 'No pude entender el audio. Intenta de nuevo o escríbelo.' }; }
+    const texto = String(((await r.json()) as { text?: string }).text || '').trim();
+    return texto ? { texto: texto.slice(0, 4000) } : { error: 'No se escuchó nada. Intenta de nuevo.' };
+  } catch { return { error: 'No pude entender el audio. Intenta de nuevo o escríbelo.' }; }
+}
 
 /** Envía el mensaje al agente y devuelve su respuesta (y el id de conversación para seguirla). */
 export async function preguntarSoporte(mensaje: string, conversacion: string, ctx: ContextoSoporte, prueba = false): Promise<{ respuesta: string; conversacion: string } | { error: string }> {
@@ -152,24 +180,49 @@ async function preguntarDeepseek(c: CfgSoporte, texto: string, conversacion: str
   const anterior = [...previos].reverse().find((m) => m.role === 'user')?.content || '';
   const conocimiento = contextoSky(texto, anterior, ctx.seccion);
   const base = (c.url || 'https://api.deepseek.com').replace(/\/chat\/completions$/, '');
+  // Herramientas: SKY consulta y hace cambios en la tienda con el mismo catálogo del conector de Claude.
+  const { herramientasPara, esquemaDe, ejecutarHerramienta } = await import('./herramientasDF.js');
+  const usuario = ctx.usuario;
+  const tools = usuario && c.herramientas !== false ? herramientasPara(usuario).map((h) => ({ type: 'function', function: { name: h.nombre, description: h.descripcion, parameters: esquemaDe(h, usuario) } })) : [];
+  const conHerramientas = tools.length ? `\n\n# HERRAMIENTAS (IMPORTANTE: esto reemplaza cualquier regla de arriba que diga que no tienes acceso a la tienda)
+Ahora SÍ puedes consultar y hacer cambios en DealFlow con tus herramientas, con los permisos de esta persona. Úsalas cuando pregunten por SUS datos (pedidos, chats, ventas, productos, landings, bot) o pidan hacer algo; para dudas de «cómo se hace», responde con la base de conocimiento.
+- Los montos van en pesos y las horas en hora de Colombia. Resume los resultados en pocas líneas; no pegues JSON.
+- Si una herramienta devuelve «necesitaConfirmacion», explícale a la persona qué se va a hacer y pregúntale si sigue. Solo cuando diga que sí, vuelve a llamarla con confirmado=true. Nunca lo confirmes tú.
+- Si falla, di el error tal cual y qué hacer. No inventes datos, reseñas ni testimonios.
+- Cuida el número de WhatsApp: nunca mandes el mismo mensaje a muchos clientes por chat (para eso está remarketing); no le insistas a quien no responde; nada de acciones masivas sin que la persona lo pida claro. Si un tope de DealFlow frena algo, explícalo y no intentes saltarlo.` : '';
   try {
-    const r = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${claveSkyTienda(ctx.storeId) || claveDeepseek(c)}` },
-      body: JSON.stringify({ model: 'deepseek-chat', temperature: 0.4, max_tokens: 1200, messages: [{ role: 'system', content: `${c.instrucciones || INSTRUCCIONES_SKY}\n\n# BASE DE CONOCIMIENTO\n${conocimiento}\n\nTu nombre es ${c.nombre}.\n${quien}` }, ...previos, { role: 'user', content: texto }] }),
-      signal: AbortSignal.timeout(90_000),
-    });
-    // Solo se cuenta como gasto de la tienda si SKY usa la clave de DeepSeek de la tienda.
-    const b = medirIA(claveSkyTienda(ctx.storeId) ? ctx.storeId : '', 'sky', '', await r.json().catch(() => ({}))) as { choices?: { message?: { content?: string } }[] };
-    if (!r.ok) {
-      console.warn('[soporte] DeepSeek respondió', r.status, JSON.stringify(b).slice(0, 300));
-      return { error: 'SKY no pudo responder ahora. Intenta de nuevo en un momento.' };
+    const mensajes: Record<string, unknown>[] = [{ role: 'system', content: `${c.instrucciones || INSTRUCCIONES_SKY}${conHerramientas}\n\n# BASE DE CONOCIMIENTO\n${conocimiento}\n\nTu nombre es ${c.nombre}.\n${quien}` }, ...previos, { role: 'user', content: texto }];
+    let respuesta = '';
+    // Hasta 6 vueltas: la IA pide herramientas, se ejecutan y se le devuelven los resultados.
+    for (let vuelta = 0; vuelta < 6; vuelta++) {
+      const r = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${claveSkyTienda(ctx.storeId) || claveDeepseek(c)}` },
+        body: JSON.stringify({ model: 'deepseek-chat', temperature: 0.4, max_tokens: 1500, messages: mensajes, ...(tools.length && vuelta < 5 ? { tools } : {}) }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      // Solo se cuenta como gasto de la tienda si SKY usa la clave de DeepSeek de la tienda.
+      const b = medirIA(claveSkyTienda(ctx.storeId) ? ctx.storeId : '', 'sky', '', await r.json().catch(() => ({}))) as { choices?: { message?: { content?: string; tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
+      if (!r.ok) {
+        console.warn('[soporte] DeepSeek respondió', r.status, JSON.stringify(b).slice(0, 300));
+        return { error: 'SKY no pudo responder ahora. Intenta de nuevo en un momento.' };
+      }
+      const msg = b.choices?.[0]?.message;
+      const llamadas = msg?.tool_calls || [];
+      if (!llamadas.length || !usuario) { respuesta = String(msg?.content || '').trim(); break; }
+      mensajes.push({ role: 'assistant', content: msg?.content || '', tool_calls: llamadas });
+      for (const t of llamadas) {
+        let args: Record<string, unknown> = {};
+        try { args = JSON.parse(t.function.arguments || '{}'); } catch { /* sin argumentos */ }
+        const res = await ejecutarHerramienta(t.function.name, args, { user: usuario, via: 'sky' });
+        const contenido = res.ok ? JSON.stringify(res.resultado) : `ERROR: ${res.error}`;
+        mensajes.push({ role: 'tool', tool_call_id: t.id, content: contenido.slice(0, 24_000) });
+      }
     }
-    const respuesta = String(b.choices?.[0]?.message?.content || '').trim();
     if (!respuesta) return { error: 'SKY no devolvió respuesta.' };
-    const mensajes = [...previos, { role: 'user', content: texto }, { role: 'assistant', content: respuesta.slice(0, 8000) }].slice(-40);
+    const historial = [...previos, { role: 'user', content: texto }, { role: 'assistant', content: respuesta.slice(0, 8000) }].slice(-40);
     db.prepare('INSERT INTO soporte_conversaciones (id, user_id, mensajes, actualizado) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET mensajes = excluded.mensajes, actualizado = excluded.actualizado')
-      .run(id, ctx.userId, JSON.stringify(mensajes), Date.now());
+      .run(id, ctx.userId, JSON.stringify(historial), Date.now());
     return { respuesta: respuesta.slice(0, 8000), conversacion: id };
   } catch {
     return { error: 'SKY tardó demasiado o no está disponible. Intenta de nuevo.' };

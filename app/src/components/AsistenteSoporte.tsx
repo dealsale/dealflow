@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { apiSoporteChat, apiSoporteConfig, type ServicioLlamadas } from '../lib/api';
+import { apiSoporteChat, apiSoporteConfig, apiSoporteVoz, type ServicioLlamadas } from '../lib/api';
 
 /*
  * Asistente de soporte flotante SKY (web chat): botón abajo a la derecha que abre un chat con
@@ -93,6 +93,10 @@ export function AsistenteSoporte({ usuario, seccion, mobile, oculto }: { usuario
   const [texto, setTexto] = useState('');
   const [pensando, setPensando] = useState(false);
   const fin = useRef<HTMLDivElement>(null);
+  // SKY por voz: graba una nota, la pasa a texto y la envía como pregunta.
+  const [grabando, setGrabando] = useState(false);
+  const [oyendo, setOyendo] = useState(false);
+  const grabadora = useRef<MediaRecorder | null>(null);
   const entrada = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { try { localStorage.setItem(clave, JSON.stringify({ msgs: msgs.slice(-60), conv })); } catch { /* sin almacenamiento */ } }, [msgs, conv, clave]);
@@ -118,6 +122,35 @@ export function AsistenteSoporte({ usuario, seccion, mobile, oculto }: { usuario
     else setMsgs((x) => [...x, { de: 'error', texto: r.error || 'No se pudo enviar. Intenta de nuevo.', t: Date.now() }]);
   };
   const nueva = () => { setMsgs([]); setConv(''); };
+  const puedeGrabar = typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+  const grabar = async () => {
+    if (grabando) { grabadora.current?.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const trozos: Blob[] = [];
+      rec.ondataavailable = (e) => { if (e.data.size) trozos.push(e.data); };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setGrabando(false);
+        const blob = new Blob(trozos, { type: rec.mimeType || 'audio/webm' });
+        const fr = new FileReader();
+        fr.onload = () => {
+          setOyendo(true);
+          void apiSoporteVoz(String(fr.result)).then((r) => {
+            setOyendo(false);
+            if (r.data?.texto) void enviar(r.data.texto);
+            else setMsgs((x) => [...x, { de: 'error', texto: r.error || 'No pude entender el audio.', t: Date.now() }]);
+          });
+        };
+        fr.readAsDataURL(blob);
+      };
+      grabadora.current = rec;
+      rec.start();
+      setGrabando(true);
+      setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 120_000);
+    } catch { setMsgs((x) => [...x, { de: 'error', texto: 'No tengo permiso para usar el micrófono. Actívalo en el navegador.', t: Date.now() }]); }
+  };
 
   const abajo = mobile ? 'calc(env(safe-area-inset-bottom, 0px) + 84px)' : '20px';
   return (
@@ -144,7 +177,7 @@ export function AsistenteSoporte({ usuario, seccion, mobile, oculto }: { usuario
             <img src="/sky.webp" alt="" width={40} height={40} style={{ flexShrink: 0, margin: '-4px 0' }} />
             <div style={{ flex: 1, minWidth: 0, lineHeight: 1.2 }}>
               <div style={{ fontWeight: 800, fontSize: 14.5 }}>{cfg.nombre}</div>
-              <div style={{ fontSize: 11.5, opacity: 0.8 }}>Soporte, Meta y marketing</div>
+              <div style={{ fontSize: 11.5, opacity: 0.8 }}>Pregúntale o pídele algo de tu tienda</div>
             </div>
             {msgs.length > 0 && <button type="button" onClick={nueva} title="Nueva conversación" style={botonCab}>↺</button>}
             <button type="button" onClick={() => { setAbierto(false); setAsistenteVisible(false); }} title="Ocultar el asistente (lo vuelves a mostrar desde tu perfil)" style={{ ...botonCab, fontSize: 11.5, width: 'auto', padding: '0 8px' }}>Ocultar</button>
@@ -166,7 +199,11 @@ export function AsistenteSoporte({ usuario, seccion, mobile, oculto }: { usuario
           </div>
 
           <form onSubmit={(e) => { e.preventDefault(); void enviar(); }} style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid var(--df-border)', background: 'var(--df-surface)' }}>
-            <textarea ref={entrada} value={texto} onChange={(e) => setTexto(e.target.value)} rows={1} placeholder="Escribe tu pregunta…" aria-label="Tu pregunta"
+            {puedeGrabar && (
+              <button type="button" onClick={() => void grabar()} disabled={pensando || oyendo} aria-label={grabando ? 'Detener y enviar' : 'Hablarle a SKY'} title={grabando ? 'Toca para enviar' : 'Mándale una nota de voz'}
+                style={{ width: 42, borderRadius: 12, border: grabando ? 0 : '1px solid var(--df-border)', background: grabando ? '#E11D48' : 'var(--df-bg)', color: grabando ? '#fff' : 'var(--df-text-body)', fontSize: 17, cursor: 'pointer', opacity: pensando || oyendo ? 0.5 : 1 }}>{grabando ? '■' : oyendo ? '…' : '🎤'}</button>
+            )}
+            <textarea ref={entrada} value={texto} onChange={(e) => setTexto(e.target.value)} rows={1} placeholder={grabando ? 'Te escucho… toca ■ para enviar' : 'Escribe o mándale una nota de voz…'} aria-label="Tu pregunta"
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void enviar(); } }}
               style={{ flex: 1, resize: 'none', font: 'inherit', fontSize: 14, maxHeight: 110, padding: '10px 12px', borderRadius: 12, border: '1px solid var(--df-border)', background: 'var(--df-bg)', color: 'var(--df-text)' }} />
             <button type="submit" disabled={!texto.trim() || pensando} aria-label="Enviar"

@@ -1,4 +1,5 @@
 import { apiGuardarSkyClavePropia, apiSkyClavePropia, apiShopifyPedidosCfg, apiShopifyPedidosGuardar, apiShopifyTraerPedidos, type CfgPedidosShopify } from '../lib/api';
+import { ConectorClaude } from '../components/ConectorClaude';
 import { Icono, IcoTexto } from '../components/Icono';
 import { useEffect, useRef, useState } from 'react';
 import { EffiApiCard } from '../components/EffiApiCard';
@@ -423,6 +424,17 @@ export function Integraciones({ df }: { df: DealFlowState }) {
         <EtiquetaIA marca="openai" nombre="OpenAI" texto="Oye notas de voz y ve fotos" detalle="Transcribe las notas de voz y entiende las imágenes de tus clientes. Con DeepSeek y OpenAI tu asistente lee, oye y ve." />
         <EtiquetaIA marca="claude" nombre="Claude" texto="Escribe y ve fotos · tú eliges el modelo" detalle="Otra opción para escribir las respuestas: registra los pedidos con datos ordenados y ve las imágenes por sí mismo. Para las notas de voz sigue haciendo falta OpenAI." />
       </div>
+      {/* Usar DealFlow desde Claude (conector MCP): solo el dueño o quien entra como equipo. */}
+      {(df.esDueno || df.impersonando) && (
+        <details style={{ marginBottom: 22 }}>
+          <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: 10, background: 'linear-gradient(135deg, color-mix(in srgb, #D97757 12%, var(--df-surface)), var(--df-surface))', border: '1px solid color-mix(in srgb, #D97757 35%, var(--df-border))', borderRadius: 14, padding: '12px 16px' }}>
+            <span style={{ width: 32, height: 32, borderRadius: 9, background: '#D97757', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icono nombre="ia" tam={18} /></span>
+            <span style={{ flex: 1 }}><b style={{ fontSize: 14.5 }}>Nuevo y gratis: usa DealFlow desde Claude</b><br /><span style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>Pregúntale por tus ventas y pídele que despache, responda chats o cree landings.</span></span>
+            <span style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--df-brand-dark, var(--df-brand))' }}>Conectar →</span>
+          </summary>
+          <div style={{ marginTop: 12 }}><ConectorClaude /></div>
+        </details>
+      )}
       {df.integracionMsg && (
         <div style={{ background: df.integracionMsg.startsWith('✓') ? 'var(--df-brand-subtle-2)' : 'var(--df-danger-subtle)', border: '1px solid ' + (df.integracionMsg.startsWith('✓') ? 'var(--df-brand-border)' : 'var(--df-danger-border)'), color: df.integracionMsg.startsWith('✓') ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)', borderRadius: 10, padding: '10px 14px', fontSize: 13, marginBottom: 14 }}>
           {df.integracionMsg}

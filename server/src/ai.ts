@@ -96,7 +96,7 @@ export function infoIATienda(storeId: string): { proveedor: string; modelo: stri
 }
 
 /** Llave de un proveedor concreto de la tienda (solo la de la tienda, nunca la de DealFlow). */
-function keyProveedor(storeId: string, prov: 'deepseek' | 'openai'): string {
+export function keyProveedor(storeId: string, prov: 'deepseek' | 'openai'): string {
   const row = db.prepare('SELECT config FROM store_integrations WHERE store_id = ? AND tipo = ?').get(storeId, prov) as { config: string } | undefined;
   const propia = row ? (pj<Record<string, string>>(row.config, {}).apiKey || '').trim() : '';
   return propia;

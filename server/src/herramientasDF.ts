@@ -1,0 +1,1218 @@
+/**
+ * Catálogo de HERRAMIENTAS de DealFlow para asistentes de IA. Un solo catálogo con dos puertas:
+ *   - el conector de Claude (MCP, mcp.ts): la tienda o el equipo DealFlow usan DealFlow desde Claude;
+ *   - SKY dentro del panel (soporteChat.ts): SKY consulta y hace cambios en la tienda.
+ *
+ * Seguridad:
+ *   - Cada llamada corre con la sesión de quien se conectó: ve solo su tienda y respeta su rol y
+ *     permisos (los cambios pasan por la MISMA API del panel, con sus validaciones y registros).
+ *   - El equipo DealFlow (admin / superadmin) puede trabajar sobre cualquier tienda con `tienda`
+ *     (entra como el dueño, igual que «Entrar a la tienda» del panel, y queda registrado).
+ *   - Lo que le llega a un cliente final (mensajes, confirmaciones, despachos, remarketing, correos)
+ *     exige `confirmado: true`: el asistente tiene que mostrar qué va a hacer y esperar el «sí».
+ *   - Las reglas contra el baneo de WhatsApp siguen valiendo: todo sale por los mismos módulos.
+ */
+import { db, pj, registrarLog } from './db.js';
+import { tokenInterno, COOKIE_SESION, esDuenoDeTienda, type AuthUser } from './auth.js';
+import { permisosDe } from './roles.js';
+
+export type TipoHerramienta = 'leer' | 'cambiar' | 'cliente';
+export type Alcance = 'tienda' | 'equipo' | 'super';
+type Props = Record<string, { type: string; description: string; enum?: string[]; items?: { type: string }; minimum?: number; maximum?: number }>;
+
+export interface CtxHerramienta { user: AuthUser; via: 'mcp' | 'sky' }
+interface Sesion { user: AuthUser; storeId: string; tienda: string }
+export interface Herramienta {
+  nombre: string;
+  titulo: string;
+  descripcion: string;
+  tipo: TipoHerramienta;
+  alcance: Alcance;
+  props: Props;
+  requeridos?: string[];
+  ejecutar: (args: Record<string, unknown>, s: Sesion, ctx: CtxHerramienta) => Promise<unknown>;
+}
+
+// ── Utilidades ─────────────────────────────────────────────────────────────────────────────────────
+const EQUIPO = ['ADMIN', 'SUPERADMIN'];
+const esEquipo = (u: AuthUser) => EQUIPO.includes(u.role);
+const txt = (v: unknown) => (v == null ? '' : String(v));
+const pesos = (n: unknown) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
+const hoyCO = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+const diaCO = (offset: number) => new Date(Date.now() - 5 * 3600e3 - offset * 86400e3).toISOString().slice(0, 10);
+const horaCO = (utc: unknown) => { const s = txt(utc); if (!s) return ''; const d = new Date(s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z')); return Number.isNaN(d.getTime()) ? s : d.toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+const diez = (t: unknown) => txt(t).replace(/\D/g, '').slice(-10);
+const TEL10 = (c: string) => `substr(replace(replace(replace(replace(replace(${c},' ',''),'+',''),'-',''),'(',''),')',''), -10)`;
+/** Valor real del pedido: el total acordado (combos/promos) o, si no hay, ítems + envío. */
+const VAL = "(CASE WHEN o.total > 0 THEN o.total ELSE COALESCE((SELECT SUM(qty*precio) FROM order_items WHERE order_id = o.id),0) + o.envio END)";
+const FECHA_O = "date(o.created_at, '-5 hours')";
+
+class ErrorHerramienta extends Error {}
+const fallo = (m: string): never => { throw new ErrorHerramienta(m); };
+
+function exigir(s: Sesion, permiso: string) {
+  if (!permisosDe(s.user).includes(permiso as never)) fallo(`Tu usuario no tiene permiso para esto (${permiso.replace('_', ' ')}). Pídeselo al dueño de la tienda en Equipo.`);
+}
+function exigirDueno(s: Sesion) {
+  if (!s.user.imp && !esDuenoDeTienda(s.user)) fallo('Esto solo lo puede hacer el dueño de la tienda.');
+}
+/** Pide el «sí» antes de algo que le llega a un cliente final. */
+function confirmar(args: Record<string, unknown>, queHara: string) {
+  if (args.confirmado !== true) {
+    return { necesitaConfirmacion: true, queHara, instruccion: 'Muéstrale esto a la persona con tus palabras y pregúntale si lo hace. Solo si dice que sí, vuelve a llamar a la herramienta con los mismos datos y confirmado=true.' };
+  }
+  return null;
+}
+
+/** Resuelve una tienda por id, nombre o correo (para el equipo DealFlow). */
+function buscarTienda(q: string): { id: string; nombre: string } {
+  const t = q.trim();
+  const exacta = db.prepare('SELECT id, nombre FROM stores WHERE id = ?').get(t) as { id: string; nombre: string } | undefined;
+  if (exacta) return exacta;
+  const filas = db.prepare("SELECT id, nombre FROM stores WHERE lower(nombre) LIKE ? OR lower(correo) LIKE ? ORDER BY created_at DESC LIMIT 6").all(`%${t.toLowerCase()}%`, `%${t.toLowerCase()}%`) as { id: string; nombre: string }[];
+  if (!filas.length) fallo(`No encontré ninguna tienda con «${t}».`);
+  const igual = filas.filter((f) => f.nombre.toLowerCase() === t.toLowerCase());
+  if (igual.length === 1) return igual[0];
+  if (filas.length > 1) fallo(`Hay varias tiendas con «${t}»: ${filas.map((f) => `${f.nombre} (id ${f.id})`).join('; ')}. Usa el id.`);
+  return filas[0];
+}
+
+/** Sesión con la que corre la herramienta: la propia, o la del dueño de otra tienda si es el equipo DealFlow. */
+function sesionPara(ctx: CtxHerramienta, tiendaArg: unknown, alcance: Alcance): Sesion {
+  const u = ctx.user;
+  if (alcance === 'super' && u.role !== 'SUPERADMIN') fallo('Solo el superadmin de DealFlow puede usar esto.');
+  if (alcance === 'equipo' && !esEquipo(u)) fallo('Solo el equipo de DealFlow puede usar esto.');
+  if (alcance !== 'tienda') return { user: u, storeId: u.storeId || '', tienda: '' };
+  const pedida = txt(tiendaArg).trim();
+  if (pedida && esEquipo(u)) {
+    const t = buscarTienda(pedida);
+    if (t.id === u.storeId) return { user: u, storeId: t.id, tienda: t.nombre };
+    const s = db.prepare('SELECT correo, owner_user_id FROM stores WHERE id = ?').get(t.id) as { correo: string; owner_user_id: string | null };
+    const dueno = (s.owner_user_id ? db.prepare('SELECT id, email, nombre, role FROM users WHERE id = ?').get(s.owner_user_id) : undefined)
+      || db.prepare("SELECT id, email, nombre, role FROM users WHERE email = ? ORDER BY (role = 'VENDEDOR') DESC, rowid LIMIT 1").get(s.correo);
+    if (!dueno) fallo('Esa tienda no tiene dueño para entrar.');
+    const d = dueno as { id: string; email: string; nombre: string; role: AuthUser['role'] };
+    return { user: { id: d.id, email: d.email, nombre: d.nombre, role: d.role, storeId: t.id, imp: u.id }, storeId: t.id, tienda: t.nombre };
+  }
+  if (pedida && !esEquipo(u)) {
+    const t = db.prepare('SELECT id FROM stores WHERE id = ? OR lower(nombre) = ?').get(pedida, pedida.toLowerCase()) as { id: string } | undefined;
+    if (t && t.id !== u.storeId) fallo('Solo puedes trabajar con tu propia tienda.');
+  }
+  if (!u.storeId) fallo('Dime en qué tienda trabajar: pon su nombre o id en «tienda» (puedes buscarla con listar_cuentas).');
+  const st = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(u.storeId) as { nombre: string } | undefined;
+  return { user: u, storeId: u.storeId!, tienda: st?.nombre || '' };
+}
+
+/** Llama a la API del panel con la sesión (mismas validaciones, permisos y registros que el panel). */
+async function api(s: Sesion, method: string, ruta: string, body?: unknown): Promise<Record<string, unknown>> {
+  const port = process.env.PORT || 3001;
+  const r = await fetch(`http://127.0.0.1:${port}/api${ruta}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Cookie: `${COOKIE_SESION}=${tokenInterno(s.user)}`, 'X-DF-Origen': 'asistente-ia' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const b = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!r.ok) fallo(txt(b.error) || `La acción falló (error ${r.status}).`);
+  return b;
+}
+
+/** Pedido por «DF-123», «123» o su id interno, dentro de la tienda. */
+function pedidoDe(s: Sesion, ref: unknown): Record<string, unknown> {
+  const r = txt(ref).trim();
+  const num = r.match(/^(?:DF-?)?(\d{1,9})$/i)?.[1];
+  const o = (num
+    ? db.prepare('SELECT * FROM orders WHERE store_id = ? AND numero = ?').get(s.storeId, Number(num))
+    : db.prepare('SELECT * FROM orders WHERE store_id = ? AND id = ?').get(s.storeId, r)) as Record<string, unknown> | undefined;
+  if (!o) fallo(`No encontré el pedido «${r}» en esta tienda.`);
+  return o!;
+}
+/** Chat por id, celular o nombre. */
+function chatDe(s: Sesion, ref: unknown): Record<string, unknown> {
+  const r = txt(ref).trim();
+  let l = db.prepare('SELECT * FROM leads WHERE store_id = ? AND id = ?').get(s.storeId, r) as Record<string, unknown> | undefined;
+  if (!l && diez(r).length >= 7) l = db.prepare(`SELECT * FROM leads WHERE store_id = ? AND ${TEL10('tel')} = ? ORDER BY ult_at DESC LIMIT 1`).get(s.storeId, diez(r)) as Record<string, unknown> | undefined;
+  if (!l && r) {
+    const filas = db.prepare('SELECT * FROM leads WHERE store_id = ? AND lower(nombre) LIKE ? ORDER BY ult_at DESC LIMIT 5').all(s.storeId, `%${r.toLowerCase()}%`) as Record<string, unknown>[];
+    if (filas.length > 1) fallo(`Hay varios chats con «${r}»: ${filas.map((f) => `${f.nombre} (${f.tel}, id ${f.id})`).join('; ')}. Usa el id o el celular.`);
+    l = filas[0];
+  }
+  if (!l) fallo(`No encontré el chat «${r}».`);
+  return l!;
+}
+function productoDe(s: Sesion, ref: unknown): Record<string, unknown> {
+  const r = txt(ref).trim();
+  let p = db.prepare('SELECT * FROM products WHERE store_id = ? AND id = ?').get(s.storeId, r) as Record<string, unknown> | undefined;
+  if (!p) {
+    const filas = db.prepare('SELECT * FROM products WHERE store_id = ? AND lower(nombre) LIKE ? LIMIT 6').all(s.storeId, `%${r.toLowerCase()}%`) as Record<string, unknown>[];
+    const igual = filas.filter((f) => txt(f.nombre).toLowerCase() === r.toLowerCase());
+    if (igual.length === 1) p = igual[0];
+    else if (filas.length > 1) fallo(`Hay varios productos con «${r}»: ${filas.map((f) => `${f.nombre} (id ${f.id})`).join('; ')}. Usa el id.`);
+    else p = filas[0];
+  }
+  if (!p) fallo(`No encontré el producto «${r}».`);
+  return p!;
+}
+const itemsDe = (orderId: unknown) => db.prepare('SELECT qty, nombre, precio FROM order_items WHERE order_id = ?').all(txt(orderId)) as { qty: number; nombre: string; precio: number }[];
+const resumenPedido = (o: Record<string, unknown>) => ({
+  pedido: 'DF-' + o.numero, fecha: horaCO(o.created_at), estado: o.estado, confirmacion: o.confirmacion || '', cliente: o.cliente, celular: o.tel,
+  ciudad: o.ciudad, departamento: o.departamento, total: pesos(o.total), guia: o.guia || '', transportadora: o.transportadora || '', despacho: o.despacho_proveedor || '',
+  productos: itemsDe(o.id).map((i) => `${i.qty}× ${i.nombre}`).join(', '),
+});
+const rango = (args: Record<string, unknown>) => {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  const p = txt(args.periodo);
+  let desde = txt(args.desde), hasta = txt(args.hasta);
+  if (!re.test(desde)) desde = p === 'ayer' ? diaCO(1) : p === 'semana' ? diaCO(6) : p === 'mes' ? hoyCO().slice(0, 8) + '01' : p === '30dias' ? diaCO(29) : hoyCO();
+  if (!re.test(hasta)) hasta = p === 'ayer' ? diaCO(1) : hoyCO();
+  return desde > hasta ? { desde: hasta, hasta: desde } : { desde, hasta };
+};
+const P_TIENDA = { tienda: { type: 'string', description: 'Solo equipo DealFlow: nombre o id de la tienda en la que trabajar. Las tiendas no lo necesitan.' } };
+const P_PERIODO = {
+  periodo: { type: 'string', enum: ['hoy', 'ayer', 'semana', 'mes', '30dias'], description: 'Periodo rápido (hora de Colombia). Por defecto: hoy.' },
+  desde: { type: 'string', description: 'Fecha inicial AAAA-MM-DD (opcional, reemplaza el periodo).' },
+  hasta: { type: 'string', description: 'Fecha final AAAA-MM-DD (opcional).' },
+};
+const P_CONFIRMADO = { confirmado: { type: 'boolean', description: 'true solo después de que la persona dijo que sí. La primera vez déjalo vacío: te digo qué se va a hacer para que lo confirme.' } };
+
+// ── Cuidado del número de WhatsApp (anti-baneo) ──────────────────────────────────────────────────
+// Una IA puede hacer en segundos lo que una persona hace en una hora. Para que eso no se vea como
+// spam ante Meta, todo lo que le llega a un cliente por WhatsApp desde Claude o SKY pasa por aquí,
+// ADEMÁS de las reglas de siempre (las de cada módulo: avisos de pedido, remarketing, etc.).
+/** Herramientas que le escriben al cliente por WhatsApp. */
+const TOCAN_WHATSAPP = new Set(['responder_chat', 'cambiar_estado_pedido', 'confirmar_pedido', 'crear_pedido', 'despachar_pedido', 'crear_pedido_del_resumen', 'avisar_novedad', 'resolver_novedad']);
+/** Máximo de acciones de la IA que le escriben a clientes, por tienda y por hora. */
+const CUPO_HORA_WHATSAPP = 30;
+/** Espera mínima entre una y otra, por tienda (como lo haría una persona). */
+const ESPACIO_MS = 8_000;
+const colaWhatsApp = new Map<string, Promise<unknown>>();
+const ultimoWhatsApp = new Map<string, number>();
+/** Pone la acción en la fila de la tienda: una a la vez y con espacio entre ellas. */
+function enFilaWhatsApp<T>(storeId: string, fn: () => Promise<T>): Promise<T> {
+  const antes = colaWhatsApp.get(storeId) || Promise.resolve();
+  const turno = antes.catch(() => {}).then(async () => {
+    const falta = (ultimoWhatsApp.get(storeId) || 0) + ESPACIO_MS - Date.now();
+    if (falta > 0) await new Promise((r) => setTimeout(r, falta));
+    try { return await fn(); } finally { ultimoWhatsApp.set(storeId, Date.now()); }
+  });
+  colaWhatsApp.set(storeId, turno);
+  return turno;
+}
+function revisarCupoWhatsApp(storeId: string) {
+  const n = (db.prepare(`SELECT COUNT(*) n FROM ia_acciones WHERE store_id = ? AND ok = 1 AND created_at > datetime('now','-1 hour') AND herramienta IN (${[...TOCAN_WHATSAPP].map(() => '?').join(',')})`).get(storeId, ...TOCAN_WHATSAPP) as { n: number }).n;
+  if (n >= CUPO_HORA_WHATSAPP) fallo(`Para cuidar tu número de WhatsApp, la IA puede hacer como máximo ${CUPO_HORA_WHATSAPP} acciones por hora que le escriban a clientes, y ya van ${n}. Espera un rato o hazlo desde el panel.`);
+}
+const esDeNoche = () => { const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota', hour: 'numeric', hour12: false })) % 24; return h >= 21 || h < 7; };
+/** Texto comparable para detectar el mismo mensaje a muchos (sin saludo ni nombre). */
+// Se comparan sus \u00faltimas 6 palabras: el saludo y el nombre del cliente suelen ir al principio.
+const firmaTexto = (t: string) => {
+  const w = txt(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean);
+  return (w.length >= 7 ? w.slice(-6) : w).join(' ');
+};
+
+// ── Descargas desde internet (links de proveedores y fotos) ──────────────────────────────────────
+// Solo direcciones públicas: nunca la red interna del servidor (se revisa cada salto de redirección).
+async function direccionPublica(u: URL): Promise<boolean> {
+  if (!/^https?:$/.test(u.protocol)) return false;
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  const { lookup } = await import('node:dns/promises');
+  let ips: { address: string }[] = [];
+  try { ips = await lookup(host, { all: true }); } catch { return false; }
+  return ips.length > 0 && ips.every(({ address: ip }) => {
+    if (ip.includes(':')) { const v = ip.toLowerCase(); return !(v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:')); }
+    const [a, b] = ip.split('.').map(Number);
+    return !(a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224);
+  });
+}
+async function bajar(url: string, maxBytes: number): Promise<{ buffer: Buffer; tipo: string; final: string }> {
+  let actual = url;
+  for (let salto = 0; salto < 4; salto++) {
+    let u: URL;
+    try { u = new URL(actual); } catch { fallo('Ese enlace no es válido.'); }
+    if (!(await direccionPublica(u!))) fallo('Ese enlace no se puede abrir (no es una página pública).');
+    const r = await fetch(u!, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; DealFlowBot/1.0)', Accept: 'text/html,image/*,*/*' } });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { actual = new URL(r.headers.get('location')!, u!).toString(); continue; }
+    if (!r.ok) fallo(`La página respondió con error ${r.status}.`);
+    const largo = Number(r.headers.get('content-length') || 0);
+    if (largo > maxBytes) fallo('El archivo es demasiado pesado.');
+    const buffer = Buffer.from(await r.arrayBuffer());
+    if (buffer.length > maxBytes) fallo('El archivo es demasiado pesado.');
+    return { buffer, tipo: String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase(), final: u!.toString() };
+  }
+  fallo('El enlace redirige demasiadas veces.');
+  throw new Error('inalcanzable');
+}
+const meta = (html: string, prop: string) => html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]*content=["']([^"']+)["']`, 'i'))?.[1] || html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']${prop}["']`, 'i'))?.[1] || '';
+const desHtml = (t: string) => t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+function landingDe(s: Sesion, ref: unknown): { id: string; nombre: string } {
+  const r = txt(ref).trim();
+  const l = (db.prepare('SELECT id, nombre FROM landings WHERE store_id = ? AND (id = ? OR slug = ?)').get(s.storeId, r, r)
+    || db.prepare('SELECT id, nombre FROM landings WHERE store_id = ? AND lower(nombre) LIKE ? ORDER BY updated_at DESC LIMIT 1').get(s.storeId, `%${r.toLowerCase()}%`)) as { id: string; nombre: string } | undefined;
+  if (!l) fallo(`No encontré la landing «${r}».`);
+  return l!;
+}
+/** Campos de una landing que el asistente puede escribir o cambiar. */
+const PROPS_LANDING: Props = {
+  nombre: { type: 'string', description: 'Título del producto en la página.' },
+  direccion: { type: 'string', description: 'Final de la dirección web (ej. «camisa-lino»).' },
+  destacado: { type: 'string', description: 'Frase gancho bajo el título (ej. «La camisa fresca para el calor»).' },
+  descripcion: { type: 'string', description: 'Descripción de venta (párrafos cortos).' },
+  beneficios: { type: 'array', items: { type: 'string' }, description: 'Beneficios en viñetas (3 a 6, cortos).' },
+  anuncios: { type: 'array', items: { type: 'string' }, description: 'Frases de la barra que se mueve arriba (ej. «ENVÍO GRATIS», «PAGO CONTRA ENTREGA»).' },
+  precio: { type: 'number', description: 'Precio de 1 unidad.' },
+  precio_antes: { type: 'number', description: 'Precio normal tachado (opcional).' },
+  ofertas: { type: 'array', items: { type: 'object' }, description: 'Ofertas por cantidad: [{cantidad, precio, precioAntes?, titulo?, subtitulo?, insignia?}] (ej. 2 unidades a $99.900 con insignia «MÁS VENDIDO»).' },
+  boton: { type: 'string', description: 'Texto del botón de compra.' },
+  titulo_formulario: { type: 'string', description: 'Título del formulario de pedido.' },
+  gracias: { type: 'string', description: 'Mensaje de la página de gracias.' },
+  color_principal: { type: 'string', description: 'Color principal en hex (#111827).' },
+  color_boton: { type: 'string', description: 'Color del botón en hex.' },
+  seo_titulo: { type: 'string', description: 'Título para Google y al compartir.' },
+  seo_descripcion: { type: 'string', description: 'Descripción para Google y al compartir.' },
+};
+function aplicarLanding(d: Record<string, unknown>, a: Record<string, unknown>): Record<string, unknown> {
+  const o: Record<string, unknown> = { ...d };
+  const mapa: [string, string][] = [['nombre', 'nombre'], ['destacado', 'destacado'], ['descripcion', 'descripcion'], ['boton', 'boton'], ['titulo_formulario', 'tituloForm'], ['gracias', 'gracias'], ['color_principal', 'colorPrincipal'], ['color_boton', 'colorBoton'], ['seo_titulo', 'seoTitulo'], ['seo_descripcion', 'seoDescripcion']];
+  for (const [k, campo] of mapa) if (a[k] !== undefined && a[k] !== '') o[campo] = txt(a[k]);
+  if (Array.isArray(a.beneficios)) o.beneficios = (a.beneficios as unknown[]).map(txt).filter(Boolean).slice(0, 10);
+  if (Array.isArray(a.anuncios)) o.anuncios = (a.anuncios as unknown[]).map(txt).filter(Boolean).slice(0, 8);
+  if (a.precio !== undefined) o.precio = Math.max(0, Math.round(Number(a.precio) || 0));
+  if (a.precio_antes !== undefined) o.precioAntes = Math.max(0, Math.round(Number(a.precio_antes) || 0));
+  if (Array.isArray(a.ofertas)) {
+    o.bundles = (a.ofertas as Record<string, unknown>[]).slice(0, 6).map((b) => {
+      const c = Math.max(1, Math.round(Number(b.cantidad) || 1));
+      return { cantidad: c, titulo: txt(b.titulo) || `${c} ${c === 1 ? 'unidad' : 'unidades'}`, subtitulo: txt(b.subtitulo), precio: Math.max(0, Math.round(Number(b.precio) || 0)), precioAntes: Math.max(0, Math.round(Number(b.precioAntes ?? b.precio_antes) || 0)), insignia: txt(b.insignia), imagen: txt(b.imagen) };
+    });
+  }
+  return o;
+}
+
+// ── Catálogo ───────────────────────────────────────────────────────────────────────────────────────
+export const HERRAMIENTAS: Herramienta[] = [
+  // ─── Resumen y reportes ───
+  {
+    nombre: 'resumen_tienda', titulo: 'Resumen de la tienda', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Foto rápida de la tienda: ventas y pedidos de hoy, la semana y el mes; pedidos por despachar, con novedad o sin confirmar; chats esperando respuesta; calidad del número de WhatsApp; días de plan y créditos. Úsala para «¿cómo voy?», «resumen del día» o antes de un reporte.',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) {
+      exigir(s, 'estadisticas');
+      const tot = (desde: string) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(${VAL}),0) t FROM orders o WHERE o.store_id = ? AND o.estado != 'Cancelado' AND ${FECHA_O} >= ?`).get(s.storeId, desde) as { n: number; t: number };
+      const hoy = tot(hoyCO()), semana = tot(diaCO(6)), mes = tot(hoyCO().slice(0, 8) + '01');
+      const porEstado = db.prepare("SELECT estado, COUNT(*) n FROM orders WHERE store_id = ? AND created_at > datetime('now','-60 days') GROUP BY estado ORDER BY n DESC").all(s.storeId) as { estado: string; n: number }[];
+      const n = (sql: string, ...p: unknown[]) => (db.prepare(sql).get(s.storeId, ...p) as { n: number }).n;
+      const st = db.prepare('SELECT plan, plan_vence, creditos FROM stores WHERE id = ?').get(s.storeId) as { plan: string; plan_vence: string | null; creditos: number };
+      let calidad: unknown = null;
+      try { const c = (await import('./calidad.js')).resumenCalidad(s.storeId) as Record<string, unknown>; calidad = { calidad: c.calidad ?? c.nivel ?? null, pausados: c.freno ?? null }; } catch { /* sin datos */ }
+      return {
+        tienda: s.tienda,
+        ventas: { hoy: { pedidos: hoy.n, valor: pesos(hoy.t) }, ultimos7dias: { pedidos: semana.n, valor: pesos(semana.t) }, esteMes: { pedidos: mes.n, valor: pesos(mes.t) } },
+        porDespachar: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Confirmado' AND COALESCE(guia,'') = ''"),
+        sinConfirmar: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Nuevo' AND created_at > datetime('now','-7 days')"),
+        conNovedad: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'Novedad'"),
+        enOficina: n("SELECT COUNT(*) n FROM orders WHERE store_id = ? AND estado = 'En oficina'"),
+        chatsEsperandoRespuesta: n("SELECT COUNT(*) n FROM leads WHERE store_id = ? AND ult_de = 'cliente' AND ult_at > datetime('now','-1 day')"),
+        chatsQuePidieronAsesor: n("SELECT COUNT(*) n FROM leads WHERE store_id = ? AND asignado LIKE 'Equipo%' AND ult_at > datetime('now','-3 days')"),
+        pedidosUltimos60DiasPorEstado: Object.fromEntries(porEstado.map((e) => [e.estado, e.n])),
+        whatsapp: calidad,
+        plan: { nombre: st?.plan || '', vence: st?.plan_vence || '', creditos: st?.creditos || 0 },
+      };
+    },
+  },
+  {
+    nombre: 'estadisticas', titulo: 'Estadísticas de ventas', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Ventas, pedidos, chats y conversión en un periodo, con ventas por día, por canal, por anuncio y por producto. Para reportes, comparar periodos o ver qué se vende.',
+    props: { ...P_TIENDA, ...P_PERIODO },
+    async ejecutar(a, s) {
+      exigir(s, 'estadisticas');
+      const { desde, hasta } = rango(a);
+      const q = (sql: string) => db.prepare(sql);
+      const base = `FROM orders o WHERE o.store_id = ? AND o.estado != 'Cancelado' AND ${FECHA_O} BETWEEN ? AND ?`;
+      const tot = q(`SELECT COUNT(*) n, COALESCE(SUM(${VAL}),0) t ${base}`).get(s.storeId, desde, hasta) as { n: number; t: number };
+      const chats = (q("SELECT COUNT(*) n FROM leads WHERE store_id = ? AND date(created_at,'-5 hours') BETWEEN ? AND ?").get(s.storeId, desde, hasta) as { n: number }).n;
+      const porDia = q(`SELECT ${FECHA_O} dia, COUNT(*) n, COALESCE(SUM(${VAL}),0) t ${base} GROUP BY dia ORDER BY dia`).all(s.storeId, desde, hasta) as { dia: string; n: number; t: number }[];
+      const porCanal = q(`SELECT COALESCE(NULLIF(o.origen,''),'whatsapp') canal, COUNT(*) n, COALESCE(SUM(${VAL}),0) t ${base} GROUP BY canal ORDER BY t DESC`).all(s.storeId, desde, hasta) as { canal: string; n: number; t: number }[];
+      const porProducto = q(`SELECT trim(CASE WHEN instr(i.nombre,'(') > 0 THEN substr(i.nombre,1,instr(i.nombre,'(')-1) ELSE i.nombre END) prod, SUM(i.qty) u, COUNT(DISTINCT o.id) n
+        FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.store_id = ? AND o.estado != 'Cancelado' AND ${FECHA_O} BETWEEN ? AND ? GROUP BY prod ORDER BY u DESC LIMIT 15`).all(s.storeId, desde, hasta) as { prod: string; u: number; n: number }[];
+      const devueltos = (q(`SELECT COUNT(*) n FROM orders o WHERE o.store_id = ? AND o.estado = 'Devuelto' AND ${FECHA_O} BETWEEN ? AND ?`).get(s.storeId, desde, hasta) as { n: number }).n;
+      const entregados = (q(`SELECT COUNT(*) n FROM orders o WHERE o.store_id = ? AND o.estado = 'Entregado' AND ${FECHA_O} BETWEEN ? AND ?`).get(s.storeId, desde, hasta) as { n: number }).n;
+      let anuncios: unknown = null;
+      try { const st = await api(s, 'GET', `/stats?desde=${desde}&hasta=${hasta}`); anuncios = Array.isArray(st.anuncios) ? (st.anuncios as Record<string, unknown>[]).slice(0, 10).map((x) => ({ anuncio: x.titulo || x.nombre || x.adId || x.ad_id, chats: x.chats, ventas: x.ventas, valor: x.valor != null ? pesos(x.valor) : undefined })) : null; } catch { /* sin anuncios */ }
+      return {
+        desde, hasta, pedidos: tot.n, ventas: pesos(tot.t), ticketPromedio: pesos(tot.n ? tot.t / tot.n : 0), chatsNuevos: chats,
+        conversion: chats ? `${Math.round((tot.n / chats) * 1000) / 10}%` : 'sin chats',
+        entregados, devueltos,
+        porDia: porDia.map((d) => ({ dia: d.dia, pedidos: d.n, ventas: pesos(d.t) })),
+        porCanal: porCanal.map((c) => ({ canal: c.canal, pedidos: c.n, ventas: pesos(c.t) })),
+        productosMasVendidos: porProducto.map((p) => ({ producto: p.prod, unidades: p.u, pedidos: p.n })),
+        anuncios,
+      };
+    },
+  },
+  {
+    nombre: 'consumo_ia', titulo: 'Gasto de IA de la tienda', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Cuánto ha gastado la IA de la tienda (con su propia clave) en los últimos días y en qué (respuestas, seguimientos, etc.).',
+    props: { ...P_TIENDA, dias: { type: 'number', description: 'Días hacia atrás (1 a 60). Por defecto 14.' } },
+    async ejecutar(a, s) {
+      exigir(s, 'estadisticas');
+      const { resumenConsumo } = await import('./consumoIA.js');
+      return resumenConsumo(s.storeId, Math.min(60, Math.max(1, Number(a.dias) || 14)));
+    },
+  },
+  {
+    nombre: 'calidad_whatsapp', titulo: 'Calidad del número de WhatsApp', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Calidad del número según Meta, mensajes proactivos enviados por tipo, clientes que pidieron no ser contactados y si los recordatorios/remarketing están pausados por calidad.',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) { const { resumenCalidad } = await import('./calidad.js'); return resumenCalidad(s.storeId); },
+  },
+
+  // ─── Pedidos ───
+  {
+    nombre: 'buscar_pedidos', titulo: 'Buscar pedidos', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Busca pedidos por cliente, celular, número (DF-123), ciudad, producto o guía, y/o por estado y fechas. Devuelve lo principal de cada uno.',
+    props: {
+      ...P_TIENDA,
+      texto: { type: 'string', description: 'Lo que se busca: nombre, celular, DF-123, ciudad, producto o guía (opcional).' },
+      estado: { type: 'string', enum: ['Nuevo', 'Confirmado', 'Guía generada', 'En tránsito', 'En reparto', 'En oficina', 'Novedad', 'Entregado', 'Devuelto', 'Cancelado', 'por_despachar'], description: 'Filtrar por estado. «por_despachar» = confirmados sin guía.' },
+      ...P_PERIODO,
+      limite: { type: 'number', description: 'Máximo de pedidos (1 a 50). Por defecto 15.' },
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos');
+      const w: string[] = ['o.store_id = ?']; const p: unknown[] = [s.storeId];
+      const t = txt(a.texto).trim();
+      if (t) {
+        const num = t.match(/^(?:DF-?)?(\d{1,7})$/i)?.[1];
+        const d = t.replace(/\D/g, '');
+        const conds = ['lower(o.cliente) LIKE ?', 'lower(o.ciudad) LIKE ?', "lower(COALESCE(o.guia,'')) LIKE ?", 'EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND lower(i.nombre) LIKE ?)'];
+        const lk = `%${t.toLowerCase()}%`; p.push(lk, lk, lk, lk);
+        if (num) { conds.push('o.numero = ?'); p.push(Number(num)); }
+        if (d.length >= 7) { conds.push(`${TEL10('o.tel')} = ?`); p.push(d.slice(-10)); }
+        w.push(`(${conds.join(' OR ')})`);
+      }
+      if (a.estado === 'por_despachar') w.push("o.estado = 'Confirmado' AND COALESCE(o.guia,'') = ''");
+      else if (a.estado) { w.push('o.estado = ?'); p.push(txt(a.estado)); }
+      if (a.periodo || a.desde || a.hasta) { const r = rango(a); w.push(`${FECHA_O} BETWEEN ? AND ?`); p.push(r.desde, r.hasta); }
+      const lim = Math.min(50, Math.max(1, Number(a.limite) || 15));
+      const filas = db.prepare(`SELECT o.* FROM orders o WHERE ${w.join(' AND ')} ORDER BY o.numero DESC LIMIT ${lim}`).all(...p) as Record<string, unknown>[];
+      const total = (db.prepare(`SELECT COUNT(*) n FROM orders o WHERE ${w.join(' AND ')}`).get(...p) as { n: number }).n;
+      return { encontrados: total, mostrando: filas.length, pedidos: filas.map(resumenPedido) };
+    },
+  },
+  {
+    nombre: 'ver_pedido', titulo: 'Ver un pedido', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Todo sobre un pedido: cliente, dirección, productos con precio, total, estado, guía, novedad, historial de devoluciones del cliente y su línea de tiempo (qué pasó y cuándo).',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123 o 123).' } }, requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos');
+      const o = pedidoDe(s, a.pedido);
+      const eventos = db.prepare('SELECT created_at, nivel, titulo, detalle FROM order_eventos WHERE order_id = ? ORDER BY id DESC LIMIT 25').all(o.id) as Record<string, unknown>[];
+      const nov = db.prepare('SELECT estado_txt, aclaracion, transportadora, est FROM novedades WHERE order_id = ? ORDER BY rowid DESC LIMIT 1').get(o.id) as Record<string, unknown> | undefined;
+      const historial = diez(o.tel).length === 10 ? db.prepare(`SELECT estado, COUNT(*) n FROM orders WHERE store_id = ? AND ${TEL10('tel')} = ? AND id != ? GROUP BY estado`).all(s.storeId, diez(o.tel), o.id) as { estado: string; n: number }[] : [];
+      return {
+        ...resumenPedido(o), direccion: o.direccion, nota: o.nota || '', envio: pesos(o.envio), origen: o.origen || '',
+        items: itemsDe(o.id).map((i) => ({ cantidad: i.qty, producto: i.nombre, precioUnidad: pesos(i.precio) })),
+        novedad: nov ? { detalle: nov.estado_txt, aclaracion: nov.aclaracion, transportadora: nov.transportadora } : null,
+        otrosPedidosDelCliente: Object.fromEntries(historial.map((h) => [h.estado, h.n])),
+        lineaDeTiempo: eventos.reverse().map((e) => `${horaCO(e.created_at)} · ${e.titulo}${e.detalle ? ' — ' + txt(e.detalle).slice(0, 200) : ''}`),
+      };
+    },
+  },
+  {
+    nombre: 'rastrear_guia', titulo: 'Rastrear la guía de un pedido', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Consulta en la transportadora en qué va el envío del pedido (paso a paso).',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' } }, requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos');
+      const o = pedidoDe(s, a.pedido);
+      if (!o.guia) return { pedido: 'DF-' + o.numero, aviso: 'Este pedido todavía no tiene guía.' };
+      const r = await api(s, 'GET', `/orders/${o.id}/rastreo`);
+      return { pedido: 'DF-' + o.numero, guia: o.guia, transportadora: o.transportadora, pasos: r.pasos };
+    },
+  },
+  {
+    nombre: 'crear_pedido', titulo: 'Crear un pedido', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Crea un pedido a mano. Si «enviar_confirmacion» es true (por defecto) y hay celular, al cliente le llega el resumen por WhatsApp para que responda Sí/No. Los precios de los productos se toman del catálogo si no se dan; «total» es lo que paga el cliente.',
+    props: {
+      ...P_TIENDA,
+      cliente: { type: 'string', description: 'Nombre y apellido del cliente.' },
+      celular: { type: 'string', description: 'Celular de 10 dígitos.' },
+      departamento: { type: 'string', description: 'Departamento.' },
+      ciudad: { type: 'string', description: 'Ciudad o municipio.' },
+      direccion: { type: 'string', description: 'Dirección completa con barrio.' },
+      productos: { type: 'string', description: 'Productos en texto, uno por línea o separados por coma: «2x Camisa Lino (M · Negro), 1x Gorra». Usa los nombres del catálogo (ver listar_productos).' },
+      total: { type: 'number', description: 'Total que paga el cliente (opcional; si no, la suma de los productos más el envío).' },
+      envio: { type: 'number', description: 'Valor del envío (opcional).' },
+      nota: { type: 'string', description: 'Nota interna (opcional).' },
+      chat: { type: 'string', description: 'Id o celular del chat del que sale el pedido (opcional: así la guía se le avisa en ese chat).' },
+      enviar_confirmacion: { type: 'boolean', description: 'Enviarle al cliente el resumen por WhatsApp para que confirme. Por defecto true.' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['cliente', 'productos'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const { parsearPedidoInner, repartirTotal } = await import('./ai.js');
+      const lista = txt(a.productos).split(/\n|,(?![^(]*\))/).map((x) => x.trim()).filter(Boolean).map((x) => (/^\d+\s*[xX×]/.test(x) ? x.replace(/^(\d+)\s*[xX×]\s*/, '$1x ') : `1x ${x}`));
+      const p = parsearPedidoInner(s.storeId, ` cliente="${txt(a.cliente).replace(/"/g, '')}"; items="${lista.join(', ').replace(/"/g, '')}"`);
+      if (!p.items.length) fallo('No entendí los productos. Escríbelos como «2x Nombre del producto».');
+      const sinPrecio = p.items.filter((i) => !i.precio).map((i) => i.nombre);
+      const total = Number(a.total) || 0;
+      const items = repartirTotal(p.items.map((i) => ({ qty: i.qty, nombre: i.nombre.replace(/\s*\(única\)$/i, ''), precio: i.precio })), total > 0 ? total - (Number(a.envio) || 0) : 0);
+      const enviar = a.enviar_confirmacion !== false && diez(a.celular).length === 10;
+      const suma = items.reduce((x, i) => x + i.qty * i.precio, 0) + (Number(a.envio) || 0);
+      const pide = confirmar(a, `Crear el pedido de ${txt(a.cliente)}: ${items.map((i) => `${i.qty}× ${i.nombre} a ${pesos(i.precio)}`).join(', ')}; total ${pesos(total || suma)}; envío a ${[a.direccion, a.ciudad, a.departamento].filter(Boolean).join(', ') || '(sin dirección)'}.${enviar ? ' Al cliente le llega el resumen por WhatsApp para que confirme.' : ' No se le envía nada al cliente.'}${sinPrecio.length ? ` OJO: no encontré en el catálogo: ${sinPrecio.join(', ')} (quedan en $0).` : ''}`);
+      if (pide) return pide;
+      const lead = a.chat ? chatDe(s, a.chat) : null;
+      const r = await api(s, 'POST', '/orders', { cliente: txt(a.cliente).trim(), tel: diez(a.celular), departamento: txt(a.departamento), ciudad: txt(a.ciudad), direccion: txt(a.direccion), nota: txt(a.nota), envio: Number(a.envio) || 0, total: total || undefined, items, leadId: lead?.id, confirmar: enviar });
+      return { ok: true, pedido: r.id, aviso: enviar ? 'Al cliente le llegó el resumen para confirmar.' : 'Pedido creado sin avisarle al cliente.' };
+    },
+  },
+  {
+    nombre: 'editar_pedido', titulo: 'Corregir datos de un pedido', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Corrige datos de un pedido: nombre, celular, departamento, ciudad, dirección, nota, envío o total. Solo cambia lo que mandes. No le avisa nada al cliente.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' },
+      cliente: { type: 'string', description: 'Nuevo nombre.' }, celular: { type: 'string', description: 'Nuevo celular.' },
+      departamento: { type: 'string', description: 'Nuevo departamento.' }, ciudad: { type: 'string', description: 'Nueva ciudad.' },
+      direccion: { type: 'string', description: 'Nueva dirección.' }, nota: { type: 'string', description: 'Nueva nota.' },
+      envio: { type: 'number', description: 'Nuevo valor del envío.' }, total: { type: 'number', description: 'Nuevo total que paga el cliente.' },
+    },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const o = pedidoDe(s, a.pedido);
+      if (['Entregado', 'Devuelto'].includes(txt(o.estado))) fallo(`El pedido está ${txt(o.estado).toLowerCase()}: ya no se edita.`);
+      const v = (k: string, actual: unknown) => (a[k] !== undefined && a[k] !== null && a[k] !== '' ? a[k] : actual);
+      const cambios = ['cliente', 'celular', 'departamento', 'ciudad', 'direccion', 'nota', 'envio', 'total'].filter((k) => a[k] !== undefined && a[k] !== '');
+      if (!cambios.length) fallo('Dime qué dato cambiar.');
+      await api(s, 'PUT', `/orders/${o.id}`, { cliente: v('cliente', o.cliente), tel: a.celular ? diez(a.celular) : o.tel, departamento: v('departamento', o.departamento), ciudad: v('ciudad', o.ciudad), direccion: v('direccion', o.direccion), nota: v('nota', o.nota), envio: Number(v('envio', o.envio)) || 0, total: Number(v('total', o.total)) || 0 });
+      return { ok: true, pedido: 'DF-' + o.numero, cambiado: cambios };
+    },
+  },
+  {
+    nombre: 'cambiar_estado_pedido', titulo: 'Cambiar el estado de un pedido', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Pasa un pedido a otro estado (Confirmado, Cancelado, Entregado…). Confirmado y Cancelado le avisan al cliente por WhatsApp. Para confirmar como si el cliente hubiera dicho «Sí» (sale a despacho automático), usa confirmar_pedido.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, estado: { type: 'string', enum: ['Nuevo', 'Confirmado', 'Guía generada', 'En tránsito', 'En reparto', 'En oficina', 'Novedad', 'Entregado', 'Devuelto', 'Cancelado'], description: 'Estado nuevo.' }, ...P_CONFIRMADO },
+    requeridos: ['pedido', 'estado'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const o = pedidoDe(s, a.pedido);
+      const avisa = ['Confirmado', 'Cancelado'].includes(txt(a.estado));
+      const pide = confirmar(a, `Pasar el pedido DF-${o.numero} de ${o.cliente} de «${o.estado}» a «${a.estado}».${avisa ? ' Al cliente le llega un aviso por WhatsApp.' : ''}`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/orders/${o.id}/estado`, { estado: a.estado });
+      return { ok: true, pedido: 'DF-' + o.numero, estado: r.estado };
+    },
+  },
+  {
+    nombre: 'confirmar_pedido', titulo: 'Confirmar un pedido', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Confirma un pedido como si el cliente hubiera dicho «Sí»: queda Confirmado, se le avisa por WhatsApp y sale el despacho automático (si la tienda lo tiene).',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, avisar_cliente: { type: 'boolean', description: 'Avisarle al cliente. Por defecto true.' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const o = pedidoDe(s, a.pedido);
+      const pide = confirmar(a, `Confirmar el pedido DF-${o.numero} de ${o.cliente} (${pesos(o.total)}).${a.avisar_cliente === false ? '' : ' Se le avisa por WhatsApp'} y sale a despacho.`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/orders/${o.id}/confirmar-chat`, { avisar: a.avisar_cliente !== false });
+      return { ok: true, pedido: 'DF-' + o.numero, yaEstabaConfirmado: !!r.yaEstaba };
+    },
+  },
+  {
+    nombre: 'cotizar_envio', titulo: 'Cotizar el envío de un pedido', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Cotiza con qué transportadoras y a qué precio se puede enviar un pedido, por Effi o por Dropi. Úsala antes de despachar por Dropi (para elegir la transportadora).',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' }, proveedor: { type: 'string', enum: ['effi', 'dropi'], description: 'Con quién cotizar.' } },
+    requeridos: ['pedido', 'proveedor'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      if (a.proveedor === 'dropi') return await api(s, 'POST', `/orders/${o.id}/dropi/cotizar`, { recaudo: true });
+      return await api(s, 'GET', `/orders/${o.id}/effi/cotizar`);
+    },
+  },
+  {
+    nombre: 'despachar_pedido', titulo: 'Despachar un pedido', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Crea el envío del pedido: por Effi (remisión y guía con la configuración de la tienda) o por Dropi (con la transportadora elegida en cotizar_envio). La guía se le avisa al cliente.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido (DF-123).' },
+      proveedor: { type: 'string', enum: ['effi', 'dropi'], description: 'Por dónde despachar.' },
+      transportadora: { type: 'string', description: 'Solo Dropi: la transportadora elegida (como sale en cotizar_envio).' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['pedido', 'proveedor'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      if (o.guia) fallo(`El pedido DF-${o.numero} ya tiene guía ${o.guia}.`);
+      if (a.proveedor === 'dropi' && !a.transportadora) fallo('Para Dropi dime la transportadora (cotízala primero con cotizar_envio).');
+      const pide = confirmar(a, `Despachar el pedido DF-${o.numero} de ${o.cliente} a ${o.ciudad} por ${a.proveedor === 'dropi' ? `Dropi con ${a.transportadora}` : 'Effi'}. Se crea la guía y al cliente le llega el número.`);
+      if (pide) return pide;
+      if (a.proveedor === 'dropi') return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/dropi/crear`, { transportadora: a.transportadora, recaudo: true })) };
+      return { ok: true, ...(await api(s, 'POST', `/orders/${o.id}/effi/despachar`, {})) };
+    },
+  },
+  {
+    nombre: 'novedades', titulo: 'Pedidos con novedad', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Envíos con novedad (la transportadora no pudo entregar: dirección errada, cliente ausente…) y pedidos en oficina, para gestionarlos.',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) {
+      exigir(s, 'pedidos');
+      const filas = db.prepare(`SELECT o.numero, o.cliente, o.tel, o.ciudad, o.estado, o.guia, o.transportadora, n.id nid, n.estado_txt, n.aclaracion
+        FROM orders o LEFT JOIN novedades n ON n.order_id = o.id AND n.est = 1
+        WHERE o.store_id = ? AND o.estado IN ('Novedad','En oficina') ORDER BY o.numero DESC LIMIT 40`).all(s.storeId) as Record<string, unknown>[];
+      return { total: filas.length, pedidos: filas.map((f) => ({ pedido: 'DF-' + f.numero, cliente: f.cliente, celular: f.tel, ciudad: f.ciudad, estado: f.estado, guia: f.guia, transportadora: f.transportadora, novedad: f.estado_txt || '', aclaracion: f.aclaracion || '', puedeResolverse: !!f.nid })), aviso: 'Para gestionar una, usa resolver_novedad (volver a ofrecer, cambiar dirección o devolver) o avisar_novedad para escribirle al cliente.' };
+    },
+  },
+  {
+    nombre: 'resolver_novedad', titulo: 'Resolver una novedad de envío', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Le responde a la transportadora (Effi) qué hacer con un envío que no se pudo entregar: volver a ofrecerlo (otro día), redireccionarlo (otra dirección dentro del mismo municipio) o devolverlo. Queda en la línea de tiempo del pedido.',
+    props: {
+      ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido con novedad (DF-123).' },
+      solucion: { type: 'string', enum: ['ofrecer', 'redireccionar', 'devolver'], description: 'ofrecer = intentar de nuevo · redireccionar = otra dirección · devolver = que regrese.' },
+      fecha: { type: 'string', description: 'Para ofrecer: el día AAAA-MM-DD.' },
+      recibe: { type: 'string', description: 'Quién recibe (opcional).' },
+      direccion: { type: 'string', description: 'Para redireccionar: la dirección nueva (mismo municipio).' },
+      telefono: { type: 'string', description: 'Celular de contacto (opcional).' },
+      nota: { type: 'string', description: 'Nota para la transportadora (opcional).' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['pedido', 'solucion'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      const n = db.prepare('SELECT id, estado_txt FROM novedades WHERE order_id = ? AND est = 1 ORDER BY rowid DESC LIMIT 1').get(o.id) as { id: string; estado_txt: string } | undefined;
+      if (!n) fallo(`El pedido DF-${o.numero} no tiene una novedad abierta en Effi.`);
+      if (a.solucion === 'redireccionar' && !txt(a.direccion).trim()) fallo('Para redireccionar dime la dirección nueva.');
+      if (a.solucion === 'ofrecer' && !/^\d{4}-\d{2}-\d{2}$/.test(txt(a.fecha))) fallo('Para volver a ofrecerlo dime el día (AAAA-MM-DD).');
+      const que = a.solucion === 'ofrecer' ? `volver a ofrecerlo el ${a.fecha}` : a.solucion === 'redireccionar' ? `llevarlo a ${a.direccion}` : 'devolverlo';
+      const pide = confirmar(a, `Responderle a la transportadora sobre el pedido DF-${o.numero} de ${o.cliente} (novedad: ${n!.estado_txt || 'sin detalle'}): ${que}.`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/novedades/${n!.id}/solucion`, { solucion: a.solucion, fecha: txt(a.fecha), recibe: txt(a.recibe), direccion: txt(a.direccion), telefono: txt(a.telefono), nota: txt(a.nota) });
+      return { ok: true, pedido: 'DF-' + o.numero, ...r };
+    },
+  },
+  {
+    nombre: 'avisar_novedad', titulo: 'Avisarle al cliente de su novedad', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Le vuelve a escribir al cliente por WhatsApp sobre la novedad de su envío (qué pasó y qué tiene que hacer). Respeta los topes del número.',
+    props: { ...P_TIENDA, pedido: { type: 'string', description: 'Número del pedido con novedad (DF-123).' }, ...P_CONFIRMADO },
+    requeridos: ['pedido'],
+    async ejecutar(a, s) {
+      exigir(s, 'despachar');
+      const o = pedidoDe(s, a.pedido);
+      const n = db.prepare('SELECT id FROM novedades WHERE order_id = ? AND est = 1 ORDER BY rowid DESC LIMIT 1').get(o.id) as { id: string } | undefined;
+      if (!n) fallo(`El pedido DF-${o.numero} no tiene una novedad abierta.`);
+      const pide = confirmar(a, `Escribirle a ${o.cliente} (${o.tel}) por WhatsApp sobre la novedad de su pedido DF-${o.numero}.`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/novedades/${n!.id}/avisar`)) };
+    },
+  },
+  {
+    nombre: 'recaudos', titulo: 'Recaudos de la transportadora', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Cuánto ha recogido Effi en pagos contra entrega en un mes, cuánto ya te pagó y cuánto te debe.',
+    props: { ...P_TIENDA, mes: { type: 'string', description: 'Mes AAAA-MM (por defecto el actual).' } },
+    async ejecutar(a, s) { return await api(s, 'GET', `/effi-api/recaudos${/^\d{4}-\d{2}$/.test(txt(a.mes)) ? `?mes=${a.mes}` : ''}`); },
+  },
+
+  // ─── Chats ───
+  {
+    nombre: 'buscar_chats', titulo: 'Buscar chats', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Lista los chats: los que esperan respuesta, los que pidieron un asesor, los que atiende el bot, o busca por nombre o celular.',
+    props: {
+      ...P_TIENDA,
+      filtro: { type: 'string', enum: ['esperando_respuesta', 'pidieron_asesor', 'con_persona', 'con_bot', 'todos'], description: 'Qué chats. Por defecto esperando_respuesta.' },
+      texto: { type: 'string', description: 'Nombre o celular (opcional).' },
+      limite: { type: 'number', description: 'Máximo (1 a 50). Por defecto 20.' },
+    },
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const w = ['store_id = ?']; const p: unknown[] = [s.storeId];
+      const f = txt(a.filtro) || 'esperando_respuesta';
+      if (f === 'esperando_respuesta') w.push("ult_de = 'cliente' AND ult_at > datetime('now','-2 days')");
+      if (f === 'pidieron_asesor') w.push("asignado LIKE 'Equipo%'");
+      if (f === 'con_bot') w.push("(asignado LIKE '%Asistente%' OR asignado LIKE '%bot%')");
+      if (f === 'con_persona') w.push("asignado NOT LIKE '%Asistente%' AND asignado NOT LIKE '%bot%'");
+      const t = txt(a.texto).trim();
+      if (t) { const d = t.replace(/\D/g, ''); if (d.length >= 7) { w.push(`${TEL10('tel')} = ?`); p.push(d.slice(-10)); } else { w.push('lower(nombre) LIKE ?'); p.push(`%${t.toLowerCase()}%`); } }
+      const lim = Math.min(50, Math.max(1, Number(a.limite) || 20));
+      const filas = db.prepare(`SELECT id, nombre, tel, canal, asignado, etiqueta, ult_at, ult_de, ult_texto FROM leads WHERE ${w.join(' AND ')} ORDER BY ult_at DESC LIMIT ${lim}`).all(...p) as Record<string, unknown>[];
+      return { chats: filas.map((l) => ({ id: l.id, nombre: l.nombre, celular: l.tel, canal: l.canal, atiende: l.asignado, etiqueta: l.etiqueta || '', ultimo: `${l.ult_de === 'cliente' ? 'Cliente' : 'Tienda'}: ${txt(l.ult_texto).slice(0, 140)}`, hora: horaCO(l.ult_at) })) };
+    },
+  },
+  {
+    nombre: 'leer_chat', titulo: 'Leer una conversación', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Muestra los últimos mensajes de un chat (cliente, bot y equipo), con quién lo atiende y sus pedidos.',
+    props: { ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre del cliente.' }, mensajes: { type: 'number', description: 'Cuántos mensajes (5 a 80). Por defecto 30.' } },
+    requeridos: ['chat'],
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const l = chatDe(s, a.chat);
+      const n = Math.min(80, Math.max(5, Number(a.mensajes) || 30));
+      const msgs = (db.prepare('SELECT de, texto, tipo, created_at FROM messages WHERE lead_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(l.id, n) as Record<string, unknown>[]).reverse();
+      const pedidos = diez(l.tel).length === 10 ? db.prepare(`SELECT numero, estado, total FROM orders WHERE store_id = ? AND (lead_id = ? OR ${TEL10('tel')} = ?) ORDER BY numero DESC LIMIT 5`).all(s.storeId, l.id, diez(l.tel)) as Record<string, unknown>[] : [];
+      const quien: Record<string, string> = { cliente: 'Cliente', bot: 'Bot', vendedor: 'Equipo' };
+      return {
+        id: l.id, nombre: l.nombre, celular: l.tel, canal: l.canal, atiende: l.asignado, etiqueta: l.etiqueta || '', nota: l.nota_interna || '',
+        pedidos: pedidos.map((o) => `DF-${o.numero} · ${o.estado} · ${pesos(o.total)}`),
+        conversacion: msgs.map((m) => `[${horaCO(m.created_at)}] ${quien[txt(m.de)] || m.de}: ${txt(m.texto).trim() || `(${m.tipo})`}`),
+      };
+    },
+  },
+  {
+    nombre: 'responder_chat', titulo: 'Responderle a un cliente', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Envía un mensaje de texto a UN cliente por su chat (WhatsApp, Instagram o Messenger). El chat pasa a la persona que responde (el bot deja de contestar ahí hasta que se le devuelva). Reglas para cuidar el número: solo dentro de las 24 h desde que el cliente escribió; si el cliente no ha respondido cuenta como mensaje proactivo (máximo 2 al día por cliente, nada de 9 p. m. a 7 a. m., nada si la calidad del número bajó); no se manda el mismo texto a varios clientes (para eso está remarketing); los envíos salen en fila, con espacio entre uno y otro.',
+    props: { ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' }, mensaje: { type: 'string', description: 'El texto a enviar, simple y claro.' }, ...P_CONFIRMADO },
+    requeridos: ['chat', 'mensaje'],
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const l = chatDe(s, a.chat);
+      const mensaje = txt(a.mensaje).trim();
+      if (!mensaje) fallo('Escribe el mensaje.');
+      // Reglas del número: quien pidió no ser contactado, mensajes masivos y mensajes «en frío».
+      if (Number(l.no_contactar)) fallo('Este cliente pidió que no le escribamos. No se le envía nada.');
+      const calidad = await import('./calidad.js');
+      const proactivo = txt(l.ult_de) !== 'cliente'; // el cliente no ha respondido: le escribimos nosotros primero
+      if (proactivo) {
+        if (esDeNoche()) fallo('El cliente no ha respondido y es de noche: entre 9 p. m. y 7 a. m. no se le escribe a quien no está esperando respuesta. Hazlo desde las 7 a. m.');
+        if (calidad.frenoActivo(s.storeId)) fallo(`No se envía: ${calidad.MOTIVO_FRENO}. Solo se pueden responder chats donde el cliente escribió de último.`);
+        const p = calidad.puedeEscribirle(s.storeId, txt(l.tel), txt(l.id));
+        if (!p.ok) fallo(`No se envía: ${p.motivo}.`);
+      }
+      const recientes = (db.prepare("SELECT args, created_at FROM ia_acciones WHERE store_id = ? AND herramienta = 'responder_chat' AND ok = 1 AND created_at > datetime('now','-6 hours') ORDER BY id DESC LIMIT 300").all(s.storeId) as { args: string; created_at: string }[])
+        .map((r) => ({ ...pj<Record<string, unknown>>(r.args, {}), at: r.created_at }) as Record<string, unknown>);
+      const firma = firmaTexto(mensaje);
+      const mismos = new Set(recientes.filter((r) => firma.length >= 12 && firmaTexto(txt(r.mensaje)) === firma).map((r) => txt(r.chat)));
+      mismos.delete(txt(a.chat));
+      if (mismos.size >= 2) fallo('Ese mismo mensaje ya salió a varios clientes desde la IA. Mandar lo mismo a muchos por chat es lo que Meta castiga: para eso usa remarketing (sale con plantilla aprobada, de a poco y con los topes del número).');
+      const aEste = recientes.filter((r) => txt(r.chat) === txt(a.chat) || txt(r.chat) === txt(l.id) || txt(r.chat) === txt(l.tel));
+      if (aEste.length >= 5) fallo('La IA ya le escribió 5 veces a este cliente en las últimas horas. Espera su respuesta.');
+      const pide = confirmar(a, `Enviarle a ${l.nombre} (${l.tel}) este mensaje: «${mensaje}».${proactivo ? ' Ojo: el cliente no ha respondido, así que cuenta como mensaje proactivo (máximo 2 al día por cliente).' : ''}`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/leads/${l.id}/messages`, { texto: mensaje });
+      if (proactivo && r.enviadoPorWhatsapp !== false) calidad.contarProactivo(s.storeId, txt(l.tel), 'recordatorio');
+      return { ok: true, enviado: r.enviadoPorWhatsapp !== false, aviso: r.aviso || undefined };
+    },
+  },
+  {
+    nombre: 'asignar_chat', titulo: 'Pasar un chat al bot o a una persona', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Devuelve el chat al bot (vuelve a responder solo) o lo pasa a una persona del equipo. También cambia la etiqueta o la nota interna del chat.',
+    props: {
+      ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' },
+      atiende: { type: 'string', description: '«bot» para devolverlo al asistente, o el nombre de la persona del equipo.' },
+      etiqueta: { type: 'string', description: 'Etiqueta nueva (opcional; vacío la quita).' },
+      nota: { type: 'string', description: 'Nota interna (opcional).' },
+    },
+    requeridos: ['chat'],
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const l = chatDe(s, a.chat);
+      const body: Record<string, unknown> = {};
+      if (a.atiende) body.asignado = /^(bot|asistente|ia)$/i.test(txt(a.atiende).trim()) ? 'Asistente (bot)' : txt(a.atiende).trim();
+      if (a.etiqueta !== undefined) body.etiqueta = txt(a.etiqueta);
+      if (a.nota !== undefined) body.notaInterna = txt(a.nota);
+      if (!Object.keys(body).length) fallo('Dime qué cambiar: a quién pasarlo, la etiqueta o la nota.');
+      await api(s, 'PATCH', `/leads/${l.id}`, body);
+      if (body.asignado === 'Asistente (bot)') db.prepare('UPDATE leads SET seguimiento_nivel = 0 WHERE id = ?').run(l.id);
+      return { ok: true, chat: l.nombre, ...body };
+    },
+  },
+  {
+    nombre: 'pedido_del_chat', titulo: 'Pedido pendiente en un chat', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Revisa el último resumen de pedido que vio el cliente en el chat y su pedido más reciente. Si el resumen todavía no tiene pedido, lo muestra listo para crear con crear_pedido_del_resumen.',
+    props: { ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' } }, requeridos: ['chat'],
+    async ejecutar(a, s) { exigir(s, 'pedidos'); const l = chatDe(s, a.chat); return await api(s, 'GET', `/leads/${l.id}/pedido-reciente`); },
+  },
+  {
+    nombre: 'crear_pedido_del_resumen', titulo: 'Crear el pedido del último resumen del chat', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Crea el pedido con el último resumen que vio el cliente en el chat (repartiendo el total acordado) y lo deja confirmado: se le avisa por WhatsApp y sale a despacho.',
+    props: { ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' }, ...P_CONFIRMADO }, requeridos: ['chat'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos_editar');
+      const l = chatDe(s, a.chat);
+      const rec = await api(s, 'GET', `/leads/${l.id}/pedido-reciente`);
+      const pc = rec.porCrear as { items: { qty: number; nombre: string; precio: number }[]; total: number; ciudad: string; direccion: string } | null;
+      if (!pc) fallo('En este chat no hay un resumen nuevo sin pedido.');
+      const pide = confirmar(a, `Crear y confirmar el pedido de ${l.nombre}: ${pc!.items.map((i) => `${i.qty}× ${i.nombre}`).join(', ')}; total ${pesos(pc!.total)}; envío a ${pc!.direccion}, ${pc!.ciudad}. Se le avisa por WhatsApp y sale a despacho.`);
+      if (pide) return pide;
+      const r = await api(s, 'POST', `/leads/${l.id}/crear-desde-resumen`);
+      return { ok: true, pedido: r.id };
+    },
+  },
+
+  // ─── Productos ───
+  {
+    nombre: 'listar_productos', titulo: 'Ver el catálogo', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Productos de la tienda con precio, precio de promoción, variantes (talla/color) y stock. Puede buscar por nombre.',
+    props: { ...P_TIENDA, texto: { type: 'string', description: 'Buscar por nombre (opcional).' }, con_variantes: { type: 'boolean', description: 'Incluir variantes y stock. Por defecto true.' } },
+    async ejecutar(a, s) {
+      exigir(s, 'productos');
+      const t = txt(a.texto).trim().toLowerCase();
+      const prods = db.prepare(`SELECT id, nombre, precio, precio_promo, tipo, despacho_proveedor FROM products WHERE store_id = ? ${t ? 'AND lower(nombre) LIKE ?' : ''} ORDER BY nombre LIMIT 80`).all(...(t ? [s.storeId, `%${t}%`] : [s.storeId])) as Record<string, unknown>[];
+      const vs = db.prepare('SELECT id, label, stock, sku FROM variants WHERE product_id = ? ORDER BY orden, rowid');
+      return {
+        total: prods.length,
+        productos: prods.map((p) => ({
+          id: p.id, nombre: p.nombre, precio: pesos(p.precio), promo: Number(p.precio_promo) ? pesos(p.precio_promo) : '', tipo: p.tipo, despacha: p.despacho_proveedor || '',
+          ...(a.con_variantes === false ? {} : { variantes: (vs.all(p.id) as Record<string, unknown>[]).map((v) => ({ id: v.id, variante: v.label, stock: v.stock, sku: v.sku || '' })) }),
+        })),
+      };
+    },
+  },
+  {
+    nombre: 'editar_producto', titulo: 'Cambiar precio o datos de un producto', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Cambia el precio, el precio de promoción (0 la quita), el nombre o la descripción de un producto. El bot usa el nuevo precio de inmediato.',
+    props: {
+      ...P_TIENDA, producto: { type: 'string', description: 'Nombre o id del producto.' },
+      precio: { type: 'number', description: 'Precio nuevo.' }, precio_promo: { type: 'number', description: 'Precio de promoción por unidad (0 la quita).' },
+      nombre: { type: 'string', description: 'Nombre nuevo.' }, descripcion: { type: 'string', description: 'Descripción nueva.' },
+    },
+    requeridos: ['producto'],
+    async ejecutar(a, s) {
+      exigir(s, 'productos_editar');
+      const p = productoDe(s, a.producto);
+      const body: Record<string, unknown> = {};
+      if (a.precio !== undefined) body.precio = Math.max(0, Math.round(Number(a.precio) || 0));
+      if (a.precio_promo !== undefined) body.precioPromo = Math.max(0, Math.round(Number(a.precio_promo) || 0));
+      if (a.nombre) body.nombre = txt(a.nombre).trim();
+      if (a.descripcion !== undefined) body.descripcion = txt(a.descripcion);
+      if (!Object.keys(body).length) fallo('Dime qué cambiar del producto.');
+      const r = await api(s, 'PATCH', `/products/${p.id}`, body);
+      return { ok: true, producto: p.nombre, cambiado: Object.keys(body), aviso: r.bloqueado ? 'Es un producto de la biblioteca: solo se cambia el precio y la promo.' : undefined };
+    },
+  },
+  {
+    nombre: 'cambiar_stock', titulo: 'Cambiar el stock', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Pone el stock de una variante (talla/color) o de un producto de variante única.',
+    props: { ...P_TIENDA, producto: { type: 'string', description: 'Nombre o id del producto.' }, variante: { type: 'string', description: 'La variante como sale en listar_productos (ej. «M · Negro»). Vacío si el producto no tiene variantes.' }, stock: { type: 'number', description: 'Unidades disponibles.' } },
+    requeridos: ['producto', 'stock'],
+    async ejecutar(a, s) {
+      exigir(s, 'productos_editar');
+      const p = productoDe(s, a.producto);
+      const vars = db.prepare('SELECT id, label FROM variants WHERE product_id = ?').all(p.id) as { id: string; label: string }[];
+      const q = txt(a.variante).trim().toLowerCase();
+      const v = q ? vars.find((x) => x.label.toLowerCase() === q) || vars.find((x) => x.label.toLowerCase().includes(q)) : vars.length === 1 ? vars[0] : undefined;
+      if (!v) fallo(`Dime la variante. Las de ${p.nombre} son: ${vars.map((x) => x.label).join(', ')}.`);
+      await api(s, 'PATCH', `/variants/${v!.id}`, { stock: Math.max(0, Math.round(Number(a.stock) || 0)) });
+      return { ok: true, producto: p.nombre, variante: v!.label, stock: Math.max(0, Math.round(Number(a.stock) || 0)) };
+    },
+  },
+  {
+    nombre: 'leer_link_producto', titulo: 'Leer un producto desde un link', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Abre el link de un producto (proveedor, tienda o catálogo) y saca su nombre, descripción, precio y fotos. Úsalo antes de crear_producto cuando te pasen un link. El precio que se ve allá es del proveedor: pregúntale a la persona a cuánto lo va a vender.',
+    props: { ...P_TIENDA, link: { type: 'string', description: 'La dirección web del producto.' } }, requeridos: ['link'],
+    async ejecutar(a) {
+      const r = await bajar(txt(a.link).trim(), 3_000_000);
+      if (!/html|xml|text/.test(r.tipo)) fallo('Ese link no es una página web.');
+      const html = r.buffer.toString('utf8');
+      const out = { titulo: desHtml(meta(html, 'og:title') || html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] || ''), descripcion: desHtml(meta(html, 'og:description') || meta(html, 'description')).slice(0, 1200), precio: Number(String(meta(html, 'product:price:amount') || meta(html, 'og:price:amount')).replace(/[^\d.]/g, '')) || 0, moneda: meta(html, 'product:price:currency') || '', fotos: [] as string[] };
+      const fotos = new Set<string>();
+      const og = meta(html, 'og:image'); if (og) fotos.add(og);
+      for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+        try {
+          const j = JSON.parse(m[1]); const lista = Array.isArray(j) ? j : j['@graph'] || [j];
+          for (const x of lista) {
+            if (!/product/i.test(String(x?.['@type'] || ''))) continue;
+            out.titulo = out.titulo || desHtml(String(x.name || '')); out.descripcion = out.descripcion || desHtml(String(x.description || '')).slice(0, 1200);
+            for (const im of [x.image].flat()) if (typeof im === 'string') fotos.add(im); else if (im?.url) fotos.add(String(im.url));
+            const of = [x.offers].flat()[0]; if (of && !out.precio) { out.precio = Number(of.price || of.lowPrice) || 0; out.moneda = out.moneda || String(of.priceCurrency || ''); }
+          }
+        } catch { /* JSON roto */ }
+      }
+      out.fotos = [...fotos].map((f) => { try { return new URL(f, r.final).toString(); } catch { return ''; } }).filter((f) => /^https?:/.test(f)).slice(0, 8);
+      if (!out.titulo && !out.fotos.length) fallo('No pude leer el producto en esa página (puede que pida iniciar sesión). Pídele a la persona el nombre, el precio y los links de las fotos.');
+      return out;
+    },
+  },
+  {
+    nombre: 'crear_producto', titulo: 'Crear un producto', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Crea un producto con nombre, precio, stock, descripción, fotos (links de imágenes, por ejemplo los que trae leer_link_producto) y variantes (talla, color…). El bot lo empieza a vender de inmediato.',
+    props: {
+      ...P_TIENDA, nombre: { type: 'string', description: 'Nombre del producto.' }, precio: { type: 'number', description: 'Precio de venta.' }, stock: { type: 'number', description: 'Stock inicial (opcional).' },
+      descripcion: { type: 'string', description: 'Descripción para el bot y la landing (opcional).' },
+      caracteristicas: { type: 'string', description: 'Características: material, medidas, cuidados… (opcional).' },
+      fotos: { type: 'array', items: { type: 'string' }, description: 'Links de las fotos (https), hasta 8.' },
+      variantes: { type: 'array', items: { type: 'object' }, description: 'Opciones: [{nombre:"Talla", valores:["S","M","L"]}, {nombre:"Color", valores:["Negro","Blanco"]}].' },
+    },
+    requeridos: ['nombre', 'precio'],
+    async ejecutar(a, s) {
+      exigir(s, 'productos_editar');
+      const r = await api(s, 'POST', '/products', { nombre: txt(a.nombre).trim(), precio: Math.round(Number(a.precio) || 0), stock: Math.max(0, Math.round(Number(a.stock) || 0)) });
+      const id = txt(r.id);
+      const cambios: Record<string, unknown> = {};
+      const avisos: string[] = [];
+      if (Array.isArray(a.fotos) && a.fotos.length) {
+        const { saveOutgoingMedia } = await import('./media.js');
+        const urls: string[] = [];
+        for (const f of (a.fotos as unknown[]).map(txt).slice(0, 8)) {
+          try {
+            const d = await bajar(f, 8_000_000);
+            if (!/^image\/(jpeg|png|webp|gif)$/.test(d.tipo)) { avisos.push(`no es una imagen: ${f.slice(0, 80)}`); continue; }
+            const g = saveOutgoingMedia(s.storeId, `data:${d.tipo};base64,${d.buffer.toString('base64')}`, 'foto');
+            if (g) urls.push(g.url);
+          } catch (e) { avisos.push(`no se pudo bajar ${f.slice(0, 80)}: ${(e as Error).message}`); }
+        }
+        if (urls.length) cambios.fotosSubidas = urls;
+      }
+      if (a.descripcion) cambios.descripcion = txt(a.descripcion);
+      if (a.caracteristicas) cambios.caracteristicas = txt(a.caracteristicas);
+      if (Array.isArray(a.variantes) && a.variantes.length) {
+        cambios.opciones = (a.variantes as Record<string, unknown>[]).slice(0, 3).map((g) => ({ nombre: txt(g.nombre).trim().slice(0, 40), valores: (Array.isArray(g.valores) ? g.valores : []).map(txt).filter(Boolean).slice(0, 30).map((v) => ({ valor: v.slice(0, 40), foto: '' })) })).filter((g) => g.nombre && g.valores.length);
+      }
+      if (Object.keys(cambios).length) await api(s, 'PATCH', `/products/${id}`, cambios);
+      return { ok: true, id, fotos: (cambios.fotosSubidas as string[] | undefined)?.length || 0, variantes: (cambios.opciones as unknown[] | undefined)?.length ? 'creadas (el stock de cada una arranca en 0: ponlo con cambiar_stock)' : 'sin variantes', avisos: avisos.length ? avisos : undefined };
+    },
+  },
+
+  // ─── Asistente (bot) ───
+  {
+    nombre: 'ver_asistente', titulo: 'Ver cómo está configurado el bot', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Instrucciones de venta, reglas, preguntas frecuentes, datos del negocio, estilo y si el mensaje de actividad está encendido.',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) {
+      const a = db.prepare('SELECT nombre, instrucciones, reglas, estilo, seguimiento_on FROM assistants WHERE store_id = ?').get(s.storeId) as Record<string, unknown> | undefined;
+      const e = pj<Record<string, unknown>>(txt(a?.estilo), {});
+      return {
+        nombre: a?.nombre || '', instrucciones: a?.instrucciones || '', reglas: pj(txt(a?.reglas) || '[]', []),
+        preguntasFrecuentes: e.faqs || [], negocio: e.negocio || {}, nuncaDebe: e.prohibido || '',
+        estilo: { trato: e.trato, emojis: e.emojis, largo: e.largo, personalidad: e.personalidad, insistencia: e.insistencia },
+        mensajeDeActividad: a?.seguimiento_on ? ((e.seguimiento as { personalizado?: boolean })?.personalizado ? 'encendido (personalizado)' : 'encendido (5 min, 30 min y 1 h)') : 'apagado',
+      };
+    },
+  },
+  {
+    nombre: 'editar_asistente', titulo: 'Enseñarle algo al bot', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Cambia lo que sabe y hace el bot: agrega o quita reglas, agrega una pregunta frecuente, agrega o reemplaza las instrucciones de venta, o cambia lo que «nunca debe» decir. Aplica de inmediato en los chats.',
+    props: {
+      ...P_TIENDA,
+      agregar_regla: { type: 'string', description: 'Regla nueva (ej. «Nunca ofrezcas descuentos mayores al 10%»).' },
+      quitar_regla: { type: 'string', description: 'Texto (o parte) de la regla a quitar.' },
+      pregunta: { type: 'string', description: 'Pregunta frecuente nueva.' }, respuesta: { type: 'string', description: 'Respuesta de esa pregunta.' },
+      agregar_instrucciones: { type: 'string', description: 'Texto que se suma al final de las instrucciones de venta.' },
+      reemplazar_instrucciones: { type: 'string', description: 'Instrucciones de venta completas nuevas (reemplaza las actuales; úsalo solo si lo piden).' },
+      nunca_debe: { type: 'string', description: 'Lo que el bot nunca debe hacer o decir (reemplaza lo actual).' },
+    },
+    async ejecutar(a, s) {
+      exigirDueno(s);
+      const fila = db.prepare('SELECT nombre, instrucciones, reglas, estilo, seguimiento_on FROM assistants WHERE store_id = ?').get(s.storeId) as Record<string, unknown> | undefined;
+      let instrucciones = txt(fila?.instrucciones);
+      let reglas = pj<string[]>(txt(fila?.reglas) || '[]', []);
+      const estilo = pj<Record<string, unknown>>(txt(fila?.estilo), {});
+      const hecho: string[] = [];
+      if (a.agregar_regla) { reglas.push(txt(a.agregar_regla).trim()); hecho.push('regla agregada'); }
+      if (a.quitar_regla) {
+        const q = txt(a.quitar_regla).toLowerCase(); const antes = reglas.length;
+        reglas = reglas.filter((r) => !r.toLowerCase().includes(q));
+        if (reglas.length === antes) fallo(`No encontré una regla con «${a.quitar_regla}».`);
+        hecho.push(`${antes - reglas.length} regla(s) quitada(s)`);
+      }
+      if (a.pregunta && a.respuesta) { estilo.faqs = [...((estilo.faqs as unknown[]) || []), { pregunta: txt(a.pregunta).trim(), respuesta: txt(a.respuesta).trim() }]; hecho.push('pregunta frecuente agregada'); }
+      if (a.reemplazar_instrucciones) { instrucciones = txt(a.reemplazar_instrucciones).trim(); hecho.push('instrucciones reemplazadas'); }
+      else if (a.agregar_instrucciones) { instrucciones = `${instrucciones.trim()}\n\n${txt(a.agregar_instrucciones).trim()}`.trim(); hecho.push('instrucciones ampliadas'); }
+      if (a.nunca_debe !== undefined) { estilo.prohibido = txt(a.nunca_debe); hecho.push('«nunca debe» actualizado'); }
+      if (!hecho.length) fallo('Dime qué cambiarle al bot.');
+      await api(s, 'PUT', '/assistant', { instrucciones, reglas, nombre: txt(fila?.nombre), seguimientoActivo: !!fila?.seguimiento_on, estilo });
+      return { ok: true, hecho };
+    },
+  },
+
+  // ─── Tienda en línea (landings) ───
+  {
+    nombre: 'listar_landings', titulo: 'Ver las landings', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Páginas de venta (landings) de la tienda en línea: nombre, dirección, si están publicadas, visitas y pedidos.',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) {
+      const r = await api(s, 'GET', '/landings');
+      return { landings: ((r.landings as Record<string, unknown>[]) || []).map((l) => ({ id: l.id, nombre: l.nombre, url: l.url, estado: l.estado, visitas: l.vistas, pedidos: l.pedidos, conCodigoPropio: l.modoCodigo })), dominio: r.dominio };
+    },
+  },
+  {
+    nombre: 'ver_landing', titulo: 'Ver una landing', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Todo el contenido de una landing (textos, precios, ofertas, fotos, colores) y si usa código propio.',
+    props: { ...P_TIENDA, landing: { type: 'string', description: 'Id o nombre de la landing.' } }, requeridos: ['landing'],
+    async ejecutar(a, s) { const l = landingDe(s, a.landing); const r = await api(s, 'GET', `/landings/${l.id}`); const c = await api(s, 'GET', `/landings/${l.id}/codigo`).catch(() => null); return { ...(r.landing as object), codigoPropio: c ? { activo: c.modo, avisos: c.avisos } : null }; },
+  },
+  {
+    nombre: 'crear_landing', titulo: 'Crear una landing', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: `Crea una página de venta (landing) con el diseño de DealFlow, a partir de un producto del catálogo (trae sus fotos, precio y variantes). Tú escribes los textos de venta: titular, descripción, beneficios, barra de anuncios, botón y ofertas por cantidad. Queda en borrador: revísala y publícala con publicar_landing. Escribe textos reales del producto, sin inventar reseñas, testimonios ni datos.`,
+    props: { ...P_TIENDA, producto: { type: 'string', description: 'Nombre o id del producto del catálogo.' }, ...PROPS_LANDING },
+    requeridos: ['producto'],
+    async ejecutar(a, s) {
+      const p = productoDe(s, a.producto);
+      const r = await api(s, 'POST', '/landings', { nombre: txt(a.nombre) || txt(p.nombre), productId: p.id });
+      const l = r.landing as { id: string; datos: Record<string, unknown>; url: string };
+      const datos = aplicarLanding(l.datos, a);
+      const g = await api(s, 'PUT', `/landings/${l.id}`, { datos, ...(a.direccion ? { slug: a.direccion } : {}) });
+      return { ok: true, id: l.id, url: (g.landing as { url: string }).url, estado: 'borrador', aviso: 'Revísala en Tienda en línea y publícala con publicar_landing.' };
+    },
+  },
+  {
+    nombre: 'editar_landing', titulo: 'Cambiar textos, precios u ofertas de una landing', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Cambia lo que mandes de una landing: titular, descripción, beneficios, anuncios, botón, precio, ofertas, colores, dirección. Lo demás queda igual. Si está publicada, el cambio sale de inmediato.',
+    props: { ...P_TIENDA, landing: { type: 'string', description: 'Id o nombre de la landing.' }, ...PROPS_LANDING },
+    requeridos: ['landing'],
+    async ejecutar(a, s) {
+      const l0 = landingDe(s, a.landing);
+      const r = await api(s, 'GET', `/landings/${l0.id}`);
+      const l = r.landing as { datos: Record<string, unknown> };
+      const g = await api(s, 'PUT', `/landings/${l0.id}`, { datos: aplicarLanding(l.datos, a), ...(a.direccion ? { slug: a.direccion } : {}) });
+      return { ok: true, url: (g.landing as { url: string }).url };
+    },
+  },
+  {
+    nombre: 'landing_codigo_propio', titulo: 'Diseñar una landing con código propio', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: `Pone una página HTML completa (diseñada por ti) en una landing y la activa. Reglas para que venda en DealFlow:
+- Página completa (<html>…<body>), responsive (celular primero), en español, con las fotos del producto (sácalas de ver_landing: galeria/imagenes).
+- El formulario de pedido DEBE ser <form data-dealflow="pedido"> con campos name="nombre", name="telefono", name="departamento", name="ciudad", name="direccion" (y opcional name="oferta" con el índice de la oferta elegida). DealFlow conecta el formulario solo, crea el pedido y lleva a la página de gracias.
+- Puedes mostrar datos en vivo con data-dealflow="precio", "precio-antes" y "producto".
+- Pago contra entrega y envío a toda Colombia. Sin reseñas, testimonios ni datos inventados.
+Si la landing no existe, créala primero con crear_landing. Queda como está (publicada o borrador).`,
+    props: { ...P_TIENDA, landing: { type: 'string', description: 'Id o nombre de la landing.' }, html: { type: 'string', description: 'El código HTML completo de la página.' }, html_gracias: { type: 'string', description: 'Página de gracias propia (opcional). Puede usar data-dealflow="numero" y "total".' } },
+    requeridos: ['landing', 'html'],
+    async ejecutar(a, s) {
+      const l = landingDe(s, a.landing);
+      await api(s, 'PUT', `/landings/${l.id}/codigo`, { codigo: txt(a.html), ...(a.html_gracias ? { gracias: txt(a.html_gracias) } : {}) });
+      const r = await api(s, 'PUT', `/landings/${l.id}/codigo`, { modo: true });
+      return { ok: true, avisos: r.avisos, aviso: (r.avisos as string[])?.length ? 'Corrige los avisos para que la página cree pedidos.' : 'Listo: la landing ya usa tu diseño.' };
+    },
+  },
+  {
+    nombre: 'publicar_landing', titulo: 'Publicar o pausar una landing', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Publica una landing (queda visible en internet para los clientes) o la vuelve a borrador. Publicar puede requerir el pago de la Tienda en línea.',
+    props: { ...P_TIENDA, landing: { type: 'string', description: 'Id o nombre de la landing.' }, publicar: { type: 'boolean', description: 'true publica, false la pasa a borrador.' }, ...P_CONFIRMADO },
+    requeridos: ['landing', 'publicar'],
+    async ejecutar(a, s) {
+      const l = landingDe(s, a.landing);
+      const pide = confirmar(a, a.publicar === false ? `Pasar a borrador la landing «${l.nombre}» (deja de verse en internet).` : `Publicar la landing «${l.nombre}»: queda visible para los clientes en internet.`);
+      if (pide) return pide;
+      if (a.publicar === false) { await api(s, 'POST', `/landings/${l.id}/despublicar`); return { ok: true, estado: 'borrador' }; }
+      const r = await api(s, 'POST', `/landings/${l.id}/publicar`);
+      if (r.requierePago) return { ok: false, aviso: `Para publicar hay que activar la Tienda en línea (${pesos(r.precio)}). Se paga en el panel, en Tienda en línea.` };
+      return { ok: true, url: (r.landing as { url: string })?.url };
+    },
+  },
+
+  // ─── Anuncios de Meta ───
+  {
+    nombre: 'anuncios', titulo: 'Anuncios de Meta', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Cómo van los anuncios de Meta de la tienda en un periodo: gasto, chats, ventas, costo por venta y sugerencias (qué pausar o a qué subirle presupuesto).',
+    props: { ...P_TIENDA, ...P_PERIODO },
+    async ejecutar(a, s) { exigirDueno(s); const { desde, hasta } = rango(a); return await api(s, 'GET', `/anuncios/panel?desde=${desde}&hasta=${hasta}`); },
+  },
+  {
+    nombre: 'cambiar_anuncio', titulo: 'Pausar, activar o cambiar presupuesto de un anuncio', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Pausa o activa una campaña, conjunto o anuncio de Meta, o cambia su presupuesto diario. Mueve plata de la tienda: siempre con confirmación.',
+    props: {
+      ...P_TIENDA, id: { type: 'string', description: 'Id de la campaña, conjunto o anuncio (sale en la herramienta anuncios).' },
+      accion: { type: 'string', enum: ['pausar', 'activar', 'presupuesto'], description: 'Qué hacer.' },
+      valor: { type: 'number', description: 'Para presupuesto: el nuevo presupuesto diario en pesos.' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['id', 'accion'],
+    async ejecutar(a, s) {
+      exigirDueno(s);
+      if (a.accion === 'presupuesto' && !(Number(a.valor) > 0)) fallo('Dime el nuevo presupuesto diario.');
+      const pide = confirmar(a, a.accion === 'presupuesto' ? `Cambiar el presupuesto diario de ${a.id} a ${pesos(a.valor)}.` : `${a.accion === 'pausar' ? 'Pausar' : 'Activar'} ${a.id} en Meta.`);
+      if (pide) return pide;
+      if (a.accion === 'presupuesto') return { ok: true, ...(await api(s, 'POST', '/anuncios/presupuesto', { id: a.id, valor: Math.round(Number(a.valor)) })) };
+      return { ok: true, ...(await api(s, 'POST', '/anuncios/estado', { id: a.id, activar: a.accion === 'activar' })) };
+    },
+  },
+
+  // ─── Reporte de cada mañana ───
+  {
+    nombre: 'reporte_diario', titulo: 'Reporte de cada mañana', tipo: 'cambiar', alcance: 'tienda',
+    descripcion: 'Activa, apaga, revisa o envía ya el reporte de cada mañana: a las 7 a. m. llega al correo de la tienda y como notificación al celular del dueño (ventas de ayer, lo más vendido y lo pendiente de hoy).',
+    props: { ...P_TIENDA, accion: { type: 'string', enum: ['ver', 'activar', 'apagar', 'enviar_ahora'], description: 'Qué hacer. «ver» muestra el reporte de hoy sin enviarlo.' } },
+    requeridos: ['accion'],
+    async ejecutar(a, s) {
+      const R = await import('./reporteDiario.js');
+      if (a.accion === 'ver') return { activo: R.reporteActivo(s.storeId), reporte: R.armarReporte(s.storeId) };
+      exigirDueno(s);
+      if (a.accion === 'activar' || a.accion === 'apagar') { R.activarReporte(s.storeId, a.accion === 'activar'); return { ok: true, activo: a.accion === 'activar', aviso: a.accion === 'activar' ? 'Desde mañana llega a las 7 a. m. al correo y al celular del dueño.' : 'Reporte apagado.' }; }
+      return { ok: await R.enviarReporte(s.storeId) };
+    },
+  },
+
+  // ─── Remarketing ───
+  {
+    nombre: 'remarketing_panel', titulo: 'Remarketing: grupos y envíos', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Grupos de clientes para volver a escribirles (no compraron, compraron, abandonaron…), con cuántos hay en cada uno, y los envíos de remarketing en curso o hechos.',
+    props: { ...P_TIENDA, dias: { type: 'number', description: 'Días hacia atrás (7 a 365). Por defecto 60.' } },
+    async ejecutar(a, s) { exigirDueno(s); return await api(s, 'GET', `/remarketing?dias=${Math.min(365, Math.max(7, Number(a.dias) || 60))}`); },
+  },
+  {
+    nombre: 'plantillas_whatsapp', titulo: 'Plantillas de WhatsApp aprobadas', tipo: 'leer', alcance: 'tienda',
+    descripcion: 'Plantillas de WhatsApp aprobadas por Meta (las únicas que se pueden usar para escribirle a quien no ha escrito en 24 h y para remarketing).',
+    props: { ...P_TIENDA },
+    async ejecutar(_a, s) { return await api(s, 'GET', '/plantillas-aprobadas'); },
+  },
+  {
+    nombre: 'remarketing_enviar', titulo: 'Lanzar un envío de remarketing', tipo: 'cliente', alcance: 'tienda',
+    descripcion: 'Envía una plantilla aprobada a un grupo de clientes (por defecto excluye a quien ya compró). Respeta los topes contra el baneo (2 mensajes por cliente al día, nada de 9 p. m. a 7 a. m.; si la calidad del número baja, se pausa).',
+    props: {
+      ...P_TIENDA,
+      plantilla: { type: 'string', description: 'Id de la plantilla aprobada (ver plantillas_whatsapp).' },
+      grupos: { type: 'array', items: { type: 'string' }, description: 'Grupos (ids de remarketing_panel, ej. «no_compraron»).' },
+      dias: { type: 'number', description: 'Clientes de los últimos N días (7 a 365). Por defecto 60.' },
+      limite: { type: 'number', description: 'Máximo de clientes. Por defecto 200.' },
+      nombre: { type: 'string', description: 'Nombre del envío (opcional).' },
+      ...P_CONFIRMADO,
+    },
+    requeridos: ['plantilla', 'grupos'],
+    async ejecutar(a, s) {
+      exigirDueno(s);
+      { const c = await import('./calidad.js'); if (c.frenoActivo(s.storeId)) fallo(`No se lanza: ${c.MOTIVO_FRENO}.`); }
+      const filtro = { segmentos: (a.grupos as string[]) || [], dias: Number(a.dias) || 60, excluir: { compraron: true } };
+      const aud = await api(s, 'POST', '/remarketing/audiencia', filtro);
+      const pide = confirmar(a, `Enviar la plantilla «${a.plantilla}» a ${Math.min(Number(aud.aptos) || 0, Number(a.limite) || 200)} clientes de los grupos ${filtro.segmentos.join(', ')} (excluye a quien ya compró). Sale de a poco, respetando los topes contra el baneo.`);
+      if (pide) return { ...pide, aptos: aud.aptos, total: aud.total };
+      const r = await api(s, 'POST', '/remarketing/campanas-plantilla', { plantillaId: a.plantilla, ...filtro, limite: Number(a.limite) || 200, nombre: a.nombre || undefined });
+      return { ok: true, ...r };
+    },
+  },
+
+  // ─── Equipo DealFlow ───
+  {
+    nombre: 'listar_cuentas', titulo: 'Cuentas de DealFlow', tipo: 'leer', alcance: 'equipo',
+    descripcion: 'Tiendas de DealFlow con plan, días restantes, créditos y ventas del mes. Filtra por las que vencen pronto, vencidas, sin plan, desactivadas o por nombre/correo.',
+    props: {
+      filtro: { type: 'string', enum: ['todas', 'vencen_pronto', 'vencen_hoy', 'vencidas', 'sin_plan', 'desactivadas'], description: 'Qué cuentas. Por defecto todas.' },
+      texto: { type: 'string', description: 'Nombre o correo (opcional).' },
+      dias: { type: 'number', description: 'Para vencen_pronto: en cuántos días (por defecto 3).' },
+      limite: { type: 'number', description: 'Máximo (1 a 200). Por defecto 50.' },
+    },
+    async ejecutar(a, s) {
+      const r = await api(s, 'GET', '/admin/overview');
+      let st = (r.stores as Record<string, unknown>[]) || [];
+      const f = txt(a.filtro) || 'todas';
+      const d = (x: Record<string, unknown>) => (x.diasRestantes == null ? null : Number(x.diasRestantes));
+      if (f === 'vencen_pronto') st = st.filter((x) => x.inicialPagado && d(x) != null && d(x)! >= 0 && d(x)! <= (Number(a.dias) || 3));
+      if (f === 'vencen_hoy') st = st.filter((x) => x.inicialPagado && d(x) === 0);
+      if (f === 'vencidas') st = st.filter((x) => x.inicialPagado && d(x) != null && d(x)! < 0);
+      if (f === 'sin_plan') st = st.filter((x) => !x.inicialPagado);
+      if (f === 'desactivadas') st = st.filter((x) => !x.activa);
+      const t = txt(a.texto).trim().toLowerCase();
+      if (t) st = st.filter((x) => txt(x.tienda).toLowerCase().includes(t) || txt(x.correo).toLowerCase().includes(t));
+      const lim = Math.min(200, Math.max(1, Number(a.limite) || 50));
+      return { total: st.length, cuentas: st.slice(0, lim).map((x) => ({ id: x.id, tienda: x.tienda, correo: x.correo, plan: x.plan, estadoPlan: x.planEstado, vence: x.planVence, diasRestantes: x.diasRestantes, pago: !!x.inicialPagado, activa: x.activa, creditos: x.creditos, ventasMes: pesos(x.ventas), oculta: x.oculta || undefined })) };
+    },
+  },
+  {
+    nombre: 'ver_cuenta', titulo: 'Ver una cuenta', tipo: 'leer', alcance: 'equipo',
+    descripcion: 'Detalle de una tienda: plan, WhatsApp conectado, productos, pedidos por estado, chats, equipo, ventas del mes y últimos pedidos.',
+    props: { tienda: { type: 'string', description: 'Nombre, correo o id de la tienda.' } }, requeridos: ['tienda'],
+    async ejecutar(a, s) { const t = buscarTienda(txt(a.tienda)); return await api(s, 'GET', `/admin/stores/${t.id}`); },
+  },
+  {
+    nombre: 'recordar_vencimiento', titulo: 'Recordar que el plan vence', tipo: 'cliente', alcance: 'equipo',
+    descripcion: 'Envía a las tiendas el correo (y aviso en el panel) de que su plan vence o venció. No repite a quien ya se le recordó en las últimas 12 h.',
+    props: { tiendas: { type: 'array', items: { type: 'string' }, description: 'Nombres o ids de las tiendas (puedes sacarlos de listar_cuentas).' }, ...P_CONFIRMADO },
+    requeridos: ['tiendas'],
+    async ejecutar(a, s) {
+      const ts = ((a.tiendas as string[]) || []).map((x) => buscarTienda(txt(x)));
+      if (!ts.length) fallo('Dime a qué tiendas.');
+      const pide = confirmar(a, `Enviar el recordatorio de vencimiento a ${ts.length} tienda(s): ${ts.map((t) => t.nombre).join(', ')}.`);
+      if (pide) return pide;
+      return await api(s, 'POST', '/admin/recordar-vencimiento', { storeIds: ts.map((t) => t.id) });
+    },
+  },
+  {
+    nombre: 'activar_cuenta', titulo: 'Activar o desactivar una cuenta', tipo: 'cambiar', alcance: 'equipo',
+    descripcion: 'Activa o desactiva una tienda (desactivada: nadie entra y el bot no responde).',
+    props: { tienda: { type: 'string', description: 'Nombre o id.' }, activa: { type: 'boolean', description: 'true activa, false desactiva.' }, ...P_CONFIRMADO },
+    requeridos: ['tienda', 'activa'],
+    async ejecutar(a, s) {
+      const t = buscarTienda(txt(a.tienda));
+      const pide = confirmar(a, `${a.activa ? 'Activar' : 'Desactivar'} la cuenta ${t.nombre}.${a.activa ? '' : ' Nadie podrá entrar y el bot deja de responder.'}`);
+      if (pide) return pide;
+      await api(s, 'PATCH', `/admin/stores/${t.id}`, { activa: a.activa === true });
+      return { ok: true, tienda: t.nombre, activa: a.activa === true };
+    },
+  },
+  {
+    nombre: 'trazabilidad', titulo: 'Línea de tiempo de un pedido (equipo)', tipo: 'leer', alcance: 'equipo',
+    descripcion: 'Para soporte: todo lo que pasó con un pedido de cualquier tienda (creación, confirmación, despacho, avisos, errores).',
+    props: { tienda: { type: 'string', description: 'Nombre o id de la tienda.' }, pedido: { type: 'string', description: 'Número del pedido (DF-123).' } },
+    requeridos: ['tienda', 'pedido'],
+    async ejecutar(a, s) {
+      const t = buscarTienda(txt(a.tienda));
+      const num = txt(a.pedido).match(/(\d+)/)?.[1];
+      const o = db.prepare('SELECT id FROM orders WHERE store_id = ? AND numero = ?').get(t.id, Number(num)) as { id: string } | undefined;
+      if (!o) fallo('No encontré ese pedido en esa tienda.');
+      return await api(s, 'GET', `/admin/trazabilidad/pedido/${o!.id}`);
+    },
+  },
+  {
+    nombre: 'dar_creditos', titulo: 'Dar o quitar créditos', tipo: 'cambiar', alcance: 'super',
+    descripcion: 'Solo superadmin: suma créditos a una tienda (o los quita con un número negativo).',
+    props: { tienda: { type: 'string', description: 'Nombre o id.' }, cantidad: { type: 'number', description: 'Créditos a dar (negativo para quitar).' }, ...P_CONFIRMADO },
+    requeridos: ['tienda', 'cantidad'],
+    async ejecutar(a, s) {
+      const t = buscarTienda(txt(a.tienda));
+      const n = Math.round(Number(a.cantidad) || 0);
+      if (!n) fallo('Dime cuántos créditos.');
+      const pide = confirmar(a, `${n > 0 ? 'Dar' : 'Quitar'} ${Math.abs(n)} créditos a ${t.nombre}.`);
+      if (pide) return pide;
+      await api(s, 'POST', `/admin/stores/${t.id}/creditos`, { cantidad: n });
+      return { ok: true, tienda: t.nombre, cantidad: n };
+    },
+  },
+  {
+    nombre: 'consumo_ia_cuentas', titulo: 'Gasto de IA por cuenta', tipo: 'leer', alcance: 'super',
+    descripcion: 'Solo superadmin: ranking de cuánto gasta en IA cada tienda en los últimos días.',
+    props: { dias: { type: 'number', description: 'Días hacia atrás (1 a 60). Por defecto 7.' } },
+    async ejecutar(a) { const { rankingConsumo } = await import('./consumoIA.js'); return rankingConsumo(Math.min(60, Math.max(1, Number(a.dias) || 7))); },
+  },
+  {
+    nombre: 'referidos', titulo: 'Programa de referidos', tipo: 'leer', alcance: 'super',
+    descripcion: 'Solo superadmin: cuentas con programa de referidos, su red y lo que han ganado.',
+    props: {},
+    async ejecutar(_a, s) { return await api(s, 'GET', '/superadmin/referidos'); },
+  },
+];
+
+// ── Ejecución ──────────────────────────────────────────────────────────────────────────────────────
+/** Herramientas que puede ver este usuario (las del equipo solo para el equipo, las de super solo para él). */
+export function herramientasPara(user: AuthUser): Herramienta[] {
+  return HERRAMIENTAS.filter((h) => h.alcance === 'tienda' ? (!!user.storeId || esEquipo(user)) : h.alcance === 'equipo' ? esEquipo(user) : user.role === 'SUPERADMIN');
+}
+
+/** Esquema JSON de los parámetros (lo mismo para MCP y para SKY). */
+export function esquemaDe(h: Herramienta, user: AuthUser): { type: 'object'; properties: Props; required?: string[] } {
+  const props = { ...h.props };
+  if (!esEquipo(user)) delete props.tienda;
+  return { type: 'object', properties: props, ...(h.requeridos?.length ? { required: h.requeridos } : {}) };
+}
+
+// Registro de lo que hacen los asistentes (para auditoría).
+db.exec(`CREATE TABLE IF NOT EXISTS ia_acciones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, store_id TEXT NOT NULL DEFAULT '', via TEXT NOT NULL,
+  herramienta TEXT NOT NULL, args TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL DEFAULT 1, detalle TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_ia_acciones_store ON ia_acciones(store_id, id)');
+
+/** Ejecuta una herramienta y devuelve el resultado o un error claro (nunca lanza). */
+export async function ejecutarHerramienta(nombre: string, args: Record<string, unknown>, ctx: CtxHerramienta): Promise<{ ok: true; resultado: unknown } | { ok: false; error: string }> {
+  const h = herramientasPara(ctx.user).find((x) => x.nombre === nombre);
+  if (!h) return { ok: false, error: `La herramienta «${nombre}» no existe o no la puedes usar.` };
+  let storeId = '';
+  try {
+    const s = sesionPara(ctx, args?.tienda, h.alcance);
+    storeId = s.storeId;
+    // Lo que le escribe a un cliente: cupo por hora y en fila, con espacio entre una y otra.
+    const tocaWhatsApp = TOCAN_WHATSAPP.has(h.nombre) && args?.confirmado === true && !!s.storeId;
+    if (tocaWhatsApp) revisarCupoWhatsApp(s.storeId);
+    const resultado = tocaWhatsApp ? await enFilaWhatsApp(s.storeId, () => h.ejecutar(args || {}, s, ctx)) : await h.ejecutar(args || {}, s, ctx);
+    if (h.tipo !== 'leer' && !(resultado as { necesitaConfirmacion?: boolean })?.necesitaConfirmacion) {
+      db.prepare('INSERT INTO ia_acciones (user_id, store_id, via, herramienta, args, ok) VALUES (?,?,?,?,?,1)').run(ctx.user.id, storeId, ctx.via, nombre, JSON.stringify(args || {}).slice(0, 2000));
+      if (storeId) { try { registrarLog(storeId, 'info', 'ia', `${ctx.via === 'sky' ? 'SKY' : 'Claude'} (${ctx.user.nombre || ctx.user.email}) usó «${h.titulo}».`); } catch { /* sin registro */ } }
+    }
+    return { ok: true, resultado };
+  } catch (e) {
+    const msg = e instanceof ErrorHerramienta ? e.message : `No se pudo completar: ${(e as Error)?.message || 'error inesperado'}`;
+    if (!(e instanceof ErrorHerramienta)) console.warn(`[herramientas] ${nombre}:`, e);
+    if (h.tipo !== 'leer') db.prepare('INSERT INTO ia_acciones (user_id, store_id, via, herramienta, args, ok, detalle) VALUES (?,?,?,?,?,0,?)').run(ctx.user.id, storeId, ctx.via, nombre, JSON.stringify(args || {}).slice(0, 2000), msg.slice(0, 500));
+    return { ok: false, error: msg };
+  }
+}

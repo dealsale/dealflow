@@ -12,6 +12,7 @@ import path from 'node:path';
 import { api, webhooks } from './routes.js';
 import './cambiosPedido.js'; // columnas y disparador de la hora de la guía (antes de cualquier ruta)
 import { proveedorApi } from './proveedores.js';
+import { mcpRouter } from './mcp.js';
 import { db } from './db.js';
 import { ipCliente, ipsCandidatas } from './ipCliente.js';
 import { paginaTienda } from './tiendaPublica.js';
@@ -62,6 +63,7 @@ if (process.env.FOTOS_LANDING_PREPARAR !== 'off') {
   }, 45_000).unref();
 }
 import('./correo.js').then((m) => m.iniciarCorreos()).catch((e) => console.error('[correo]', e));
+import('./reporteDiario.js').then((m) => m.iniciarReporteDiario()).catch((e) => console.error('[reporte-diario]', e));
 // Bodega DealFlow: despacha los pedidos confirmados de sus productos, reintenta y avisa a los proveedores.
 import('./bodegaDF.js').then((m) => m.iniciarBodegaDF()).catch((e) => console.error('[bodega-df]', e));
 // Envíos del bot que fallaron por un problema pasajero: se reintentan solos (el bot no suelta el chat).
@@ -167,6 +169,8 @@ app.use(async (req, res, next) => {
   }
   res.type('html').send(L.renderLanding(l.datos, { id: l.id, inicio: '/', tienda: L.configTienda(storeId), url: `${origen}/${m![1]}` }));
 });
+// Conector de Claude (MCP + OAuth): /mcp, /oauth/*, /.well-known/* y /api/conector.
+app.use(mcpRouter);
 // Portal de proveedores: su propia sesión (no pasa por la API del panel).
 app.use('/api/proveedor', proveedorApi);
 // Drive del equipo (drive.dealflow.sbs): archivos en el Google Drive de DealFlow.
@@ -249,7 +253,7 @@ app.get('/salud', (_req, res) =>
   res.json({
     ok: true,
     // Marca de build para saber qué versión está en vivo (sube al desplegar).
-    build: 'pedidos-chat-12021500',
+    build: 'claude-sky-12031945',
     // Con el volumen de Railway montado en /srv/data, esto lo confirma.
     datosPersistentes: process.env.RAILWAY_VOLUME_MOUNT_PATH === '/srv/data' || undefined,
     // Diagnóstico de almacenamiento: si dataDir NO apunta al volumen, la base es

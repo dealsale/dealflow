@@ -55,6 +55,7 @@ import { PlantillasWA } from './sections/admin/PlantillasWA';
 import { Planes } from './sections/admin/Planes';
 import { Cupones } from './sections/admin/Cupones';
 import { Referidos } from './sections/admin/Referidos';
+import { ConectorClaude } from './components/ConectorClaude';
 import { Contabilidad } from './sections/admin/Contabilidad';
 import { Superadmin, BibliotecaAdmin } from './sections/admin/Superadmin';
 import { MCRM } from './sections/mobile/MCRM';
@@ -397,6 +398,12 @@ function AdminContent({ df }: { df: DealFlowState }) {
       {df.adminSection === 'cuentas' && <Cuentas df={df} />}
       {df.adminSection === 'cupones' && <Cupones df={df} />}
       {df.adminSection === 'referidos' && df.isSuperadmin && <Referidos />}
+      {df.adminSection === 'claude' && !df.isSoporte && (
+        <section data-screen-label="Claude y SKY">
+          <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 14px' }}>Claude y SKY</h1>
+          <ConectorClaude equipo />
+        </section>
+      )}
       {df.adminSection === 'biblioteca' && (
         <section data-screen-label="Biblioteca admin">
           <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: 0 }}>Biblioteca de productos</h1>
