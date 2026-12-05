@@ -264,8 +264,21 @@ export function EffiApiCard({ df }: { df: DealFlowState }) {
     setSecreto(''); setMsg(`✓ Secreto guardado (${r.data?.secretos || 1} en total). Los avisos de Effi se verifican con ellos.`);
     await df.cargarEffiApi();
   };
+  // API key renovada en Effi: se cambia solo la clave; la configuración (sucursal, bodega, guía, convenios) se conserva.
+  const [nuevaKey, setNuevaKey] = useState('');
+  const [cambiandoKey, setCambiandoKey] = useState(false);
+  const cambiarKey = async () => {
+    setCargando(true); setMsg('Verificando la nueva API key con Effi…');
+    const r = await apiEffiApiConectar(nuevaKey.trim());
+    setCargando(false);
+    if (r.error) { setMsg(r.error); return; }
+    setNuevaKey(''); setCambiandoKey(false); setListas(null);
+    await df.cargarEffiApi();
+    recargarListas();
+    setMsg('✓ API key cambiada. Se conservó toda tu configuración de Effi.');
+  };
   const desconectar = async () => {
-    if (!confirm('¿Desconectar Effi? Los pedidos ya enviados conservan su remisión.')) return;
+    if (!confirm('¿Desconectar Effi? Se borra la configuración de Effi en DealFlow (sucursal, bodega, guía, convenios). Los pedidos ya enviados conservan su remisión.\n\nSi solo renovaste la API key, usa «Cambiar API key»: así no pierdes la configuración.')) return;
     await apiEffiApiDesconectar();
     setListas(null); setMsg('Effi desconectado.');
     await df.cargarEffiApi();
@@ -336,12 +349,26 @@ export function EffiApiCard({ df }: { df: DealFlowState }) {
 
       {est.conectado && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Siempre visible (aunque Effi rechace la clave y no carguen las listas). */}
+          <div style={{ border: '1px solid var(--df-border)', borderRadius: 12, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, color: 'var(--df-text-muted)', flex: 1, minWidth: 200 }}>API key ····{est.apiKeyFin} · vence cada 360 días. Si la renovaste en Effi, cámbiala aquí.</span>
+              <button onClick={() => setCambiandoKey((v) => !v)} style={btnSec}>{cambiandoKey ? 'Cancelar' : 'Cambiar API key'}</button>
+              <button onClick={desconectar} style={{ ...btnSec, color: 'var(--df-danger)', borderColor: 'var(--df-danger-border)' }}>Desconectar</button>
+            </div>
+            {cambiandoKey && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input value={nuevaKey} onChange={(e) => setNuevaKey(e.target.value)} placeholder="Nueva API key de Effi (32 a 40 caracteres)" style={{ ...inp, flex: 1, minWidth: 240, fontFamily: "'JetBrains Mono',monospace" }} />
+                <button onClick={cambiarKey} disabled={cargando || nuevaKey.trim().length < 32} style={{ ...btn, opacity: cargando || nuevaKey.trim().length < 32 ? 0.6 : 1 }}>Guardar nueva API key</button>
+              </div>
+            )}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button onClick={() => void autoconfigurar()} disabled={!!auto && Object.values(auto).some((x) => x.estado === 'corriendo')} style={{ ...btn, background: 'linear-gradient(90deg, var(--df-purple), #6366F1)' }}><IcoTexto n="rapido" />Configurar todo automático</button>
             <span style={{ fontSize: 12, color: 'var(--df-text-muted)' }}>Elige la configuración, detecta tus convenios y conecta tus productos con su stock. No cambia lo que ya elegiste.</span>
           </div>
           <VerificacionEffi />
-          {!listas ? <div style={{ color: 'var(--df-text-muted)', fontSize: 13 }}>Leyendo tu configuración de Effi…</div> : (
+          {!listas ? <div style={{ color: 'var(--df-text-muted)', fontSize: 13 }}>{msg && !msg.startsWith('✓') && !msg.includes('…') ? 'No se pudo leer tu configuración de Effi. Si renovaste la API key en Effi, cámbiala arriba con «Cambiar API key».' : 'Leyendo tu configuración de Effi…'}</div> : (
             <>
               {/* 1. Remisión */}
               <div>
@@ -518,10 +545,6 @@ export function EffiApiCard({ df }: { df: DealFlowState }) {
                 )}
               </div>
 
-              <div style={{ ...seccion, display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 12, color: 'var(--df-text-faint)', flex: 1 }}>API key ····{est.apiKeyFin} · vence cada 360 días: si Effi responde 401, renuévala en Effi y vuelve a conectar.</span>
-                <button onClick={desconectar} style={{ ...btnSec, color: 'var(--df-danger)', borderColor: 'var(--df-danger-border)' }}>Desconectar</button>
-              </div>
             </>
           )}
         </div>
