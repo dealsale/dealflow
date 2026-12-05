@@ -1759,12 +1759,30 @@ export const apiGuardarPlato = (id: string | null, p: PlatoNuevo) => req<{ plato
 export const apiBorrarPlato = (id: string) => req<{ ok: true }>(`/api/restaurante/platos/${encodeURIComponent(id)}`, 'DELETE');
 export const apiAgotado = (id: string, agotado: boolean) => req<{ ok: true }>(`/api/restaurante/platos/${encodeURIComponent(id)}/agotado`, 'POST', { agotado });
 export const apiCategorias = (b: { categorias?: string[]; renombrar?: { de: string; a: string }; borrar?: string }) => req<{ categorias: string[] }>('/api/restaurante/categorias', 'PUT', b);
-export interface RestauranteEnLinea { url: string; qr: string; membresia: MembresiaTienda; dominio: DominioLandings; tienda: TiendaConfig; tema: 'claro' | 'oscuro' }
+/** Diseño de los QR del restaurante (mesas y carta). */
+export interface DisenoQR { color: string; fondo: string; estilo: 'cuadrado' | 'redondo' | 'puntos'; logo: boolean; texto: string }
+/** Diseño y secciones de la carta en línea del restaurante. */
+export interface WebCarta {
+  tema: 'claro' | 'oscuro'; estilo: 'moderno' | 'elegante' | 'divertido'; vista: 'lista' | 'cuadricula'; portada: 'grande' | 'compacta';
+  buscador: boolean; recomendados: boolean; whatsappFlotante: boolean;
+  sobre: string; direccion: string; instagram: string; facebook: string; tiktok: string; qr: DisenoQR;
+}
+export interface RestauranteEnLinea { url: string; qr: string; membresia: MembresiaTienda; dominio: DominioLandings; tienda: TiendaConfig; tema: 'claro' | 'oscuro'; web: WebCarta }
 export const apiRestauranteEnLinea = () => req<RestauranteEnLinea>('/api/restaurante/en-linea', 'GET');
-export const apiGuardarRestauranteEnLinea = (b: { tienda?: Partial<TiendaConfig>; tema?: 'claro' | 'oscuro' }) => req<{ tienda: TiendaConfig; tema: 'claro' | 'oscuro' }>('/api/restaurante/en-linea', 'PUT', b);
+export const apiGuardarRestauranteEnLinea = (b: { tienda?: Partial<TiendaConfig>; tema?: 'claro' | 'oscuro'; web?: Partial<WebCarta> }) => req<{ tienda: TiendaConfig; tema: 'claro' | 'oscuro'; web: WebCarta; qr: string }>('/api/restaurante/en-linea', 'PUT', b);
+/** Muestra del QR con un diseño aún sin guardar (no bloquea la pantalla). */
+export const apiQrPrevia = (qr: DisenoQR, logo: string) => reqBase<{ qr: string; legible: boolean }>('/api/restaurante/qr-previa', 'POST', { qr, logo });
+/** La carta como quedaría con los cambios sin guardar (HTML para la vista previa del panel). */
+export async function apiVistaCarta(b: { tienda: Partial<TiendaConfig>; web: Partial<WebCarta> }): Promise<string> {
+  try {
+    const r = await fetch('/api/restaurante/vista', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    return r.ok ? await r.text() : '';
+  } catch { return ''; }
+}
 export interface MesaQR { id: string; nombre: string; url: string; qr: string }
-export const apiMesas = () => req<{ mesas: MesaQR[] }>('/api/restaurante/mesas', 'GET');
-export const apiGuardarMesas = (mesas: { id?: string; nombre: string }[]) => req<{ mesas: MesaQR[] }>('/api/restaurante/mesas', 'PUT', { mesas });
+export interface MesasRespuesta { mesas: MesaQR[]; diseno: DisenoQR; acento: string; logo: string }
+export const apiMesas = () => req<MesasRespuesta>('/api/restaurante/mesas', 'GET');
+export const apiGuardarMesas = (mesas: { id?: string; nombre: string }[]) => req<MesasRespuesta>('/api/restaurante/mesas', 'PUT', { mesas });
 export interface PedidoCocina { id: string; numero: number; estado: string; cliente: string; entrega: string; mesa: string; barrio: string; pago: string; total: number; nota: string; origen: string; creado: string; items: { qty: number; nombre: string }[] }
 export const apiCocina = () => req<{ pedidos: PedidoCocina[] }>('/api/restaurante/cocina', 'GET');
 export interface ResumenRestaurante { hoy: { pedidos: number; ventas: number; ticket: number }; ayer: { pedidos: number; ventas: number }; activos: { recibidos: number; preparando: number; listos: number }; origen: { whatsapp: number; web: number; mesa: number }; top: { nombre: string; qty: number }[]; agotados: number; abierto: boolean; abre: string; mesas: number; platos: number }

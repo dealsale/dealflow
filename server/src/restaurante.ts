@@ -41,7 +41,52 @@ export interface CfgRestaurante {
   /** Mesas con su código (va en el QR de cada mesa). */
   mesas: Mesa[];
   /** Cómo se ve la carta en línea. */
-  web: { tema: 'claro' | 'oscuro' };
+  web: WebCarta;
+}
+/** Diseño de los QR (mesas y carta). */
+export interface DisenoQR { color: string; fondo: string; estilo: 'cuadrado' | 'redondo' | 'puntos'; logo: boolean; texto: string }
+/** Diseño y secciones de la carta en línea. */
+export interface WebCarta {
+  tema: 'claro' | 'oscuro';
+  estilo: 'moderno' | 'elegante' | 'divertido';
+  vista: 'lista' | 'cuadricula';
+  portada: 'grande' | 'compacta';
+  buscador: boolean;
+  recomendados: boolean;
+  whatsappFlotante: boolean;
+  sobre: string;
+  direccion: string;
+  instagram: string;
+  facebook: string;
+  tiktok: string;
+  qr: DisenoQR;
+}
+export const WEB_BASE: WebCarta = {
+  tema: 'claro', estilo: 'moderno', vista: 'lista', portada: 'grande', buscador: true, recomendados: true, whatsappFlotante: false,
+  sobre: '', direccion: '', instagram: '', facebook: '', tiktok: '',
+  qr: { color: '#111111', fondo: '#ffffff', estilo: 'redondo', logo: true, texto: 'Escanea y pide desde tu mesa' },
+};
+const colorHex = (v: unknown, def: string) => (/^#[0-9a-f]{6}$/i.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : def);
+const red = (v: unknown) => String(v ?? '').trim().replace(/^@/, '').replace(/\s+/g, '').slice(0, 120);
+export function normalizarWeb(v: unknown): WebCarta {
+  const w = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const q = (w.qr && typeof w.qr === 'object' ? w.qr : {}) as Record<string, unknown>;
+  const B = WEB_BASE;
+  const bool = (x: unknown, def: boolean) => (typeof x === 'boolean' ? x : def);
+  return {
+    tema: w.tema === 'oscuro' ? 'oscuro' : 'claro',
+    estilo: w.estilo === 'elegante' || w.estilo === 'divertido' ? w.estilo : 'moderno',
+    vista: w.vista === 'cuadricula' ? 'cuadricula' : 'lista',
+    portada: w.portada === 'compacta' ? 'compacta' : 'grande',
+    buscador: bool(w.buscador, B.buscador), recomendados: bool(w.recomendados, B.recomendados), whatsappFlotante: bool(w.whatsappFlotante, B.whatsappFlotante),
+    sobre: String(w.sobre ?? '').trim().slice(0, 500), direccion: texto(w.direccion, 120),
+    instagram: red(w.instagram), facebook: red(w.facebook), tiktok: red(w.tiktok),
+    qr: {
+      color: colorHex(q.color, B.qr.color), fondo: colorHex(q.fondo, B.qr.fondo),
+      estilo: q.estilo === 'cuadrado' || q.estilo === 'puntos' ? q.estilo : 'redondo',
+      logo: bool(q.logo, B.qr.logo), texto: texto(q.texto, 60) || B.qr.texto,
+    },
+  };
 }
 export interface Mesa { id: string; nombre: string }
 
@@ -49,7 +94,7 @@ const HORARIO_BASE: Record<DiaSemana, DiaHorario> = Object.fromEntries(DIAS.map(
 const BASE: CfgRestaurante = {
   ciudad: '', departamento: '', zonas: [], otrosBarrios: null, usarHorario: false, horario: HORARIO_BASE,
   pagos: ['Efectivo', 'Nequi'], tiempo: '30 a 45 minutos', pedidoMinimo: 0, recoger: false,
-  categorias: [], mesas: [], web: { tema: 'claro' },
+  categorias: [], mesas: [], web: WEB_BASE,
 };
 const codigoMesa = () => Math.random().toString(36).slice(2, 8);
 
@@ -74,16 +119,19 @@ function normalizar(c: Partial<CfgRestaurante> | Record<string, unknown>): CfgRe
     otrosBarrios: r.otrosBarrios === null || r.otrosBarrios === undefined || r.otrosBarrios === '' ? null : entero(r.otrosBarrios),
     usarHorario: r.usarHorario === true, horario, pagos,
     tiempo: texto(r.tiempo, 60) || BASE.tiempo, pedidoMinimo: entero(r.pedidoMinimo), recoger: r.recoger === true,
-    categorias, mesas, web: { tema: web.tema === 'oscuro' ? 'oscuro' : 'claro' },
+    categorias, mesas, web: normalizarWeb(web),
   };
 }
 
 export function cfgRestaurante(storeId: string): CfgRestaurante {
   const row = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'restaurante'").get(storeId) as { config: string } | undefined;
-  return row ? normalizar(pj<Record<string, unknown>>(row.config, {})) : { ...BASE, horario: { ...HORARIO_BASE }, categorias: [], mesas: [], web: { tema: 'claro' } };
+  return row ? normalizar(pj<Record<string, unknown>>(row.config, {})) : { ...BASE, horario: { ...HORARIO_BASE }, categorias: [], mesas: [], web: normalizarWeb({}) };
 }
-export function guardarCfgRestaurante(storeId: string, parcial: Partial<CfgRestaurante>): CfgRestaurante {
-  const nuevo = normalizar({ ...cfgRestaurante(storeId), ...parcial });
+export function guardarCfgRestaurante(storeId: string, parcial: Partial<Omit<CfgRestaurante, 'web'>> & { web?: Partial<Omit<WebCarta, 'qr'>> & { qr?: Partial<DisenoQR> } }): CfgRestaurante {
+  const actual = cfgRestaurante(storeId);
+  // El diseño se mezcla con lo guardado: se puede cambiar una sola cosa (ej. solo el tema).
+  const web = parcial.web ? { ...actual.web, ...parcial.web, qr: { ...actual.web.qr, ...((parcial.web as Partial<WebCarta>).qr || {}) } } : actual.web;
+  const nuevo = normalizar({ ...actual, ...parcial, web });
   db.prepare("INSERT INTO store_integrations (store_id, tipo, config, updated_at) VALUES (?, 'restaurante', ?, datetime('now')) ON CONFLICT(store_id, tipo) DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at")
     .run(storeId, JSON.stringify(nuevo));
   return nuevo;
@@ -427,6 +475,7 @@ export async function crearPedidoRestaurante(storeId: string, lead: Lead, inner:
  * Aviso al cliente cuando cambia el estado de un pedido de restaurante. Solo por el chat (el cliente
  * acaba de escribir): nada de plantillas ni seguimientos. «En preparación» no se avisa, para no pasar
  * de 2 mensajes al día (regla anti-baneo): se avisa cuando sale y cuando se entrega.
+ * A diferencia de la tienda online, también se avisa entre 9 p. m. y 7 a. m.
  */
 export async function avisoRestaurante(storeId: string, o: Record<string, unknown>, estado: string, seguimiento: boolean): Promise<{ resultado: 'enviado' | 'omitido'; detalle: string }> {
   if (seguimiento) return { resultado: 'omitido', detalle: 'Restaurante: no lleva seguimiento del día siguiente.' };
@@ -445,8 +494,8 @@ export async function avisoRestaurante(storeId: string, o: Record<string, unknow
   };
   const msg = textos[estado];
   if (!msg) return { resultado: 'omitido', detalle: `Restaurante: el estado «${estado}» no se le avisa al cliente.` };
-  const hh = Math.floor(ahoraCO().min / 60);
-  if (hh >= 21 || hh < 7) return { resultado: 'omitido', detalle: 'De 9 p. m. a 7 a. m. no se le escribe al cliente (regla anti-baneo).' };
+  // Excepción decidida con el dueño: el restaurante SÍ avisa de noche (muchos trabajan hasta tarde y el
+  // cliente está esperando su comida). Sigue el tope de 2 mensajes por cliente al día.
   const { chatDelPedido } = await import('./avisoGuia.js');
   const chat = chatDelPedido(storeId, o);
   if (!chat) return { resultado: 'omitido', detalle: 'El pedido no tiene chat.' };

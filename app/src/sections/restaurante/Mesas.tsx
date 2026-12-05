@@ -1,24 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Icono, IcoTexto } from '../../components/Icono';
 import { notificar, confirmar } from '../../components/dialogs';
-import { apiMesas, apiGuardarMesas, apiCocina, apiRestauranteEnLinea, type MesaQR, type PedidoCocina } from '../../lib/api';
+import { apiMesas, apiGuardarMesas, apiCocina, apiRestauranteEnLinea, type MesaQR, type PedidoCocina, type MesasRespuesta } from '../../lib/api';
 import { card, ayuda, inp, btnS, btnP, h1, sub } from './estilos';
 
 /**
  * Mesas: cada mesa tiene su QR. El cliente lo escanea, ve la carta y pide desde la mesa;
  * el pedido llega a la cocina con el nombre de la mesa y se paga en el local.
  */
-export function Mesas({ irACocina }: { irACocina: () => void }) {
+export function Mesas({ irACocina, irADiseno }: { irACocina: () => void; irADiseno: () => void }) {
   const [mesas, setMesas] = useState<MesaQR[] | null>(null);
   const [activos, setActivos] = useState<PedidoCocina[]>([]);
   const [cuantas, setCuantas] = useState('10');
   const [nombre, setNombre] = useState('');
   const [enLinea, setEnLinea] = useState(true);
   const [nombreTienda, setNombreTienda] = useState('');
+  const [diseno, setDiseno] = useState<Pick<MesasRespuesta, 'diseno' | 'acento' | 'logo'> | null>(null);
+  const recibir = (x: MesasRespuesta) => { setMesas(x.mesas); setDiseno({ diseno: x.diseno, acento: x.acento, logo: x.logo }); };
 
   const cargar = async () => {
     const r = await apiMesas();
-    if (r.data) setMesas(r.data.mesas); else notificar(r.error || 'No se pudieron cargar las mesas.', 'error');
+    if (r.data) recibir(r.data); else notificar(r.error || 'No se pudieron cargar las mesas.', 'error');
   };
   useEffect(() => {
     void cargar();
@@ -32,7 +34,7 @@ export function Mesas({ irACocina }: { irACocina: () => void }) {
   const guardar = async (lista: { id?: string; nombre: string }[], msg?: string) => {
     const r = await apiGuardarMesas(lista);
     if (!r.data) return notificar(r.error || 'No se pudo guardar.', 'error');
-    setMesas(r.data.mesas);
+    recibir(r.data);
     if (msg) notificar(msg);
   };
   const crearVarias = async () => {
@@ -67,11 +69,17 @@ export function Mesas({ irACocina }: { irACocina: () => void }) {
     const w = window.open('', '_blank');
     if (!w) return notificar('Tu navegador bloqueó la ventana. Permite las ventanas emergentes para imprimir.', 'info');
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const ac = /^#[0-9a-f]{6}$/i.test(diseno?.acento || '') ? diseno!.acento : '#E8590C';
+    const texto = diseno?.diseno.texto || 'Escanea y pide desde tu mesa';
+    const logo = diseno?.logo && /^(\/l\/media\/|https:\/\/)/.test(diseno.logo) ? new URL(diseno.logo, window.location.origin).href : '';
     w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>QR de las mesas</title><style>
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
       body{font-family:system-ui,sans-serif;margin:0;padding:12mm}.g{display:grid;grid-template-columns:repeat(2,1fr);gap:10mm}
-      .c{border:2px dashed #bbb;border-radius:14px;padding:8mm;text-align:center;break-inside:avoid}.c img{width:62mm;height:62mm}
-      .t{font-size:13pt;color:#555;margin:0}.m{font-size:26pt;font-weight:800;margin:2mm 0}.p{font-size:12pt;margin:3mm 0 0}
-      @media print{body{padding:6mm}}</style></head><body><div class="g">${lista.map((m) => `<div class="c"><p class="t">${esc(nombreTienda)}</p><div class="m">${esc(m.nombre)}</div><img src="${m.qr}" alt=""><p class="p"><b>Escanea y pide desde tu mesa</b><br>Mira la carta y tu pedido va directo a la cocina.</p></div>`).join('')}</div>
+      .c{border:2px solid ${ac};border-radius:18px;overflow:hidden;text-align:center;break-inside:avoid}
+      .h{background:${ac};color:#fff;padding:5mm 6mm;display:flex;align-items:center;justify-content:center;gap:3mm}.h img{width:11mm;height:11mm;border-radius:3mm;object-fit:cover;background:#fff}
+      .t{font-size:13pt;font-weight:700;margin:0}.b{padding:5mm 6mm 6mm}.q{width:58mm;height:58mm}
+      .m{font-size:24pt;font-weight:800;margin:0 0 2mm}.p{font-size:12.5pt;margin:3mm 0 0;font-weight:700;color:${ac}}.s{font-size:10pt;color:#666;margin:1mm 0 0}
+      @media print{body{padding:6mm}}</style></head><body><div class="g">${lista.map((m) => `<div class="c"><div class="h">${logo ? `<img src="${esc(logo)}" alt="">` : ''}<p class="t">${esc(nombreTienda)}</p></div><div class="b"><div class="m">${esc(m.nombre)}</div><img class="q" src="${m.qr}" alt=""><p class="p">${esc(texto)}</p><p class="s">Mira la carta y tu pedido va directo a la cocina.</p></div></div>`).join('')}</div>
       <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
     w.document.close();
   };
@@ -86,12 +94,15 @@ export function Mesas({ irACocina }: { irACocina: () => void }) {
           <h1 style={h1}>Mesas y QR</h1>
           <p style={sub}>Imprime el QR de cada mesa. El cliente lo escanea, ve la carta y pide sin esperar al mesero: el pedido llega a la cocina con el nombre de la mesa.</p>
         </div>
-        {mesas.length > 0 && <button onClick={() => imprimir(mesas)} className="df-btn-primary" style={btnP}><IcoTexto n="documento" tam={14} />Imprimir todos los QR</button>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button onClick={irADiseno} style={{ ...btnS, padding: '10px 14px' }}><IcoTexto n="paleta" tam={14} />Personalizar QR</button>
+          {mesas.length > 0 && <button onClick={() => imprimir(mesas)} className="df-btn-primary" style={btnP}><IcoTexto n="documento" tam={14} />Imprimir todos los QR</button>}
+        </div>
       </div>
 
       {!enLinea && (
-        <div style={{ ...card, flexDirection: 'row', alignItems: 'center', background: '#FFFBEB', borderColor: '#FDE68A', padding: 14 }}>
-          <Icono nombre="alerta" tam={18} color="#B45309" />
+        <div style={{ ...card, flexDirection: 'row', alignItems: 'center', background: 'var(--df-warning-subtle)', borderColor: 'var(--df-warning-border)', padding: 14 }}>
+          <Icono nombre="alerta" tam={18} color="var(--df-warning)" />
           <div style={{ fontSize: 13.5, flex: 1 }}>Los QR funcionan cuando tu <b>Restaurante en línea</b> está activo. Actívalo en «Restaurante en línea» (la misma membresía de la tienda en línea).</div>
         </div>
       )}

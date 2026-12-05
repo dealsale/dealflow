@@ -479,7 +479,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
           {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
           {df.isVendedor && df.esRestaurante && df.section === 'cocina' && <Cocina />}
-          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} />}
+          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} irADiseno={() => df.go('landings')} />}
           {df.isVendedor && df.section === 'logistica' && <Logistica df={df} />}
           {df.isVendedor && df.section === 'pedidos' && <Pedidos df={df} />}
           {df.isVendedor && df.section === 'leads' && <Leads df={df} />}
@@ -541,7 +541,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
           {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
           {df.isVendedor && df.esRestaurante && df.section === 'cocina' && <Cocina />}
-          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} />}
+          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} irADiseno={() => df.go('landings')} />}
         {df.isVendedor && df.section === 'integraciones' && <Integraciones df={df} />}
         {df.isAdmin && <AdminContent df={df} />}
       </main>

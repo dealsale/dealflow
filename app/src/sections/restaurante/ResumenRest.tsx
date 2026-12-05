@@ -103,8 +103,8 @@ export function ResumenRest({ ir }: { ir: (s: string) => void }) {
         <div style={card}>
           <div style={titulo}>Para revisar</div>
           {!avisos.length ? <div style={ayuda}>Todo en orden. 👌</div> : avisos.map((a) => (
-            <button key={a.txt} onClick={() => ir(a.ir)} style={{ textAlign: 'left', display: 'flex', gap: 10, alignItems: 'flex-start', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 10, padding: '10px 12px', fontFamily: 'inherit', fontSize: 13, color: '#713F12', cursor: 'pointer' }}>
-              <Icono nombre="alerta" tam={15} color="#B45309" /><span style={{ flex: 1 }}>{a.txt}</span><span>→</span>
+            <button key={a.txt} onClick={() => ir(a.ir)} style={{ textAlign: 'left', display: 'flex', gap: 10, alignItems: 'flex-start', background: 'var(--df-warning-subtle)', border: '1px solid var(--df-warning-border)', borderRadius: 10, padding: '10px 12px', fontFamily: 'inherit', fontSize: 13, color: 'var(--df-text)', cursor: 'pointer' }}>
+              <Icono nombre="alerta" tam={15} color="var(--df-warning)" /><span style={{ flex: 1 }}>{a.txt}</span><span>→</span>
             </button>
           ))}
         </div>

@@ -1283,37 +1283,70 @@ async function urlCarta(req: ExRequest, sid: string): Promise<string> {
   const { slugTienda } = await import('./tiendaPublica.js');
   return `${req.protocol}://${req.get('host')}/l/${slugTienda(sid)}/`;
 }
-const qrDe = async (url: string) => (await import('qrcode')).default.toDataURL(url, { margin: 1, width: 640, errorCorrectionLevel: 'M' });
+/** QR con el diseño del restaurante (color, forma, logo). */
+async function qrDe(sid: string, url: string, diseno?: import('./restaurante.js').DisenoQR) {
+  const [{ qrPng }, R, L] = await Promise.all([import('./qrDiseno.js'), import('./restaurante.js'), import('./landings.js')]);
+  return qrPng(url, diseno || R.cfgRestaurante(sid).web.qr, L.configTienda(sid).logo);
+}
 api.get('/restaurante/en-linea', requireAuth, requireStore, async (req, res) => {
   const sid = req.user!.storeId!;
   const L = await import('./landings.js');
   const url = await urlCarta(req, sid);
-  res.json({ url, qr: await qrDe(url), membresia: L.membresiaTienda(sid), dominio: L.estadoDominio(sid), tienda: L.configTienda(sid), tema: (await import('./restaurante.js')).cfgRestaurante(sid).web.tema });
+  const web = (await import('./restaurante.js')).cfgRestaurante(sid).web;
+  res.json({ url, qr: await qrDe(sid, url), membresia: L.membresiaTienda(sid), dominio: L.estadoDominio(sid), tienda: L.configTienda(sid), tema: web.tema, web });
 });
 api.put('/restaurante/en-linea', requireAuth, requireStore, requireOwner, async (req, res) => {
   const sid = req.user!.storeId!;
   const L = await import('./landings.js');
   const tienda = req.body?.tienda && typeof req.body.tienda === 'object' ? L.guardarConfigTienda(sid, req.body.tienda) : L.configTienda(sid);
   const r = await import('./restaurante.js');
-  const cfg = req.body?.tema ? r.guardarCfgRestaurante(sid, { web: { tema: req.body.tema === 'oscuro' ? 'oscuro' : 'claro' } }) : r.cfgRestaurante(sid);
-  res.json({ tienda, tema: cfg.web.tema });
+  const web = req.body?.web && typeof req.body.web === 'object' ? { ...req.body.web } : {};
+  if (req.body?.tema) web.tema = req.body.tema;
+  const cfg = Object.keys(web).length ? r.guardarCfgRestaurante(sid, { web }) : r.cfgRestaurante(sid);
+  res.json({ tienda, tema: cfg.web.tema, web: cfg.web, qr: await qrDe(sid, await urlCarta(req, sid)) });
+});
+/** Muestra del QR mientras se elige el diseño (sin guardar). */
+api.post('/restaurante/qr-previa', requireAuth, requireStore, async (req, res) => {
+  const sid = req.user!.storeId!;
+  const R = await import('./restaurante.js');
+  const actual = R.cfgRestaurante(sid).web;
+  const d = R.normalizarWeb({ ...actual, qr: { ...actual.qr, ...(req.body?.qr || {}) } }).qr;
+  const { coloresLegibles } = await import('./qrDiseno.js');
+  const logo = typeof req.body?.logo === 'string' ? req.body.logo : (await import('./landings.js')).configTienda(sid).logo;
+  const { qrPng } = await import('./qrDiseno.js');
+  res.json({ qr: await qrPng(await urlCarta(req, sid), d, logo, 480), legible: coloresLegibles(d.color, d.fondo) });
 });
 api.get('/restaurante/vista', requireAuth, requireStore, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.type('html').send(await (await import('./carta.js')).paginaCarta(req.user!.storeId!, { vistaPrevia: true, mesa: String(req.query.mesa || '') }));
 });
+/** Vista previa en vivo con los cambios que aún no se guardan (diseño y datos de la página). */
+api.post('/restaurante/vista', requireAuth, requireStore, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const b = req.body || {};
+  res.type('html').send(await (await import('./carta.js')).paginaCarta(req.user!.storeId!, {
+    vistaPrevia: true, enPanel: true,
+    cambios: { tienda: b.tienda && typeof b.tienda === 'object' ? b.tienda : undefined, web: b.web && typeof b.web === 'object' ? b.web : undefined },
+  }));
+});
 async function mesasConQr(req: ExRequest, sid: string) {
   const base = await urlCarta(req, sid);
   const cfg = (await import('./restaurante.js')).cfgRestaurante(sid);
-  return Promise.all(cfg.mesas.map(async (m) => { const url = `${base}?mesa=${m.id}`; return { ...m, url, qr: await qrDe(url) }; }));
+  return Promise.all(cfg.mesas.map(async (m) => { const url = `${base}?mesa=${m.id}`; return { ...m, url, qr: await qrDe(sid, url, cfg.web.qr) }; }));
+}
+async function respuestaMesas(req: ExRequest, sid: string) {
+  const L = await import('./landings.js');
+  const t = L.configTienda(sid);
+  const web = (await import('./restaurante.js')).cfgRestaurante(sid).web;
+  return { mesas: await mesasConQr(req, sid), diseno: web.qr, acento: t.colorBoton || '#E8590C', logo: t.logo };
 }
 api.get('/restaurante/mesas', requireAuth, requireStore, async (req, res) => {
-  res.json({ mesas: await mesasConQr(req, req.user!.storeId!) });
+  res.json(await respuestaMesas(req, req.user!.storeId!));
 });
 api.put('/restaurante/mesas', requireAuth, requireStore, requireOwner, async (req, res) => {
   const sid = req.user!.storeId!;
   (await import('./restaurante.js')).guardarCfgRestaurante(sid, { mesas: Array.isArray(req.body?.mesas) ? req.body.mesas : [] });
-  res.json({ mesas: await mesasConQr(req, sid) });
+  res.json(await respuestaMesas(req, sid));
 });
 
 api.get('/calidad', requireAuth, requireStore, async (req, res) => {

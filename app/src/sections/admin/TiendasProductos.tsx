@@ -39,7 +39,7 @@ export function TiendasProductos({ df }: { df: DealFlowState }) {
   useEffect(() => { cargar(tiendaId); setDestinoAsist(''); }, [tiendaId]);
 
   const otras = useMemo(() => df.superStores.filter((s) => s.id !== tiendaId), [df.superStores, tiendaId]);
-  const opcionesTienda = (lista: typeof otras, vacio: string) => [{ value: '', label: vacio }, ...lista.map((s) => ({ value: s.id, label: `${s.tienda} · ${NOMBRE_TIPO[s.tipo || 'ecommerce'] || 'Tienda online'}` }))];
+  const opcionesTienda = (lista: typeof otras, vacio: string) => [{ value: '', label: vacio }, ...lista.map((s) => ({ value: s.id, label: `${s.tienda} · ${NOMBRE_TIPO[s.tipo || 'ecommerce'] || 'Tienda online'}${s.oculta ? ' · 🔒 Oculta' : ''}` }))];
   const productos = (det?.productos || []).filter((p) => !buscar.trim() || p.nombre.toLowerCase().includes(buscar.trim().toLowerCase()));
   const nombreDe = (id: string) => df.superStores.find((s) => s.id === id)?.tienda || 'la tienda';
 
@@ -77,7 +77,10 @@ export function TiendasProductos({ df }: { df: DealFlowState }) {
       <div style={{ ...tarjeta, marginBottom: 14, maxWidth: 520 }}>
         <div style={lbl}>Tienda</div>
         <Dropdown value={tiendaId} onChange={setTiendaId} placeholder="Elige una tienda…"
-          options={[{ value: '', label: 'Elige una tienda…' }, ...df.superStores.map((s) => ({ value: s.id, label: `${s.tienda} · ${s.correo}` }))]} />
+          options={[{ value: '', label: 'Elige una tienda…' }, ...df.superStores.map((s) => ({ value: s.id, label: `${s.tienda} · ${s.correo}${s.oculta ? ' · 🔒 Oculta' : ''}` }))]} />
+        <div style={{ color: 'var(--df-text-faint)', fontSize: 11.5, marginTop: 8, lineHeight: 1.45 }}>
+          {df.isSuperadmin ? `Ves todas las tiendas: ${df.superStores.filter((s) => !s.oculta).length} pública(s) y ${df.superStores.filter((s) => s.oculta).length} oculta(s) (🔒). El admin solo ve las públicas.` : `Ves las tiendas públicas (${df.superStores.length}).`}
+        </div>
       </div>
 
       {cargando && <div style={{ color: 'var(--df-text-muted)', fontSize: 13.5 }}>Abriendo la tienda…</div>}
@@ -102,6 +105,7 @@ export function TiendasProductos({ df }: { df: DealFlowState }) {
                 <Dato k="Estado" v={t.activa ? 'Activa' : 'Inactiva'} color={t.activa ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)'} />
                 <Dato k="Pedidos" v={String(t.pedidos)} />
                 <Dato k={t.tipo === 'restaurante' ? 'Platos en la carta' : 'Productos'} v={String(det.productos.length)} />
+                {df.isSuperadmin && <Dato k="Visibilidad" v={df.superStores.find((s) => s.id === t.id)?.oculta ? '🔒 Oculta (el admin no la ve)' : 'Pública'} />}
                 <Dato k="Creada" v={t.creada ? new Date(t.creada.replace(' ', 'T') + 'Z').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} />
               </div>
               <button onClick={() => df.entrarATienda(t.id)} style={{ ...btn, marginTop: 14 }}><IcoTexto n="siguiente" tam={13} />Entrar a la tienda</button>

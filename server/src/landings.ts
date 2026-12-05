@@ -431,9 +431,12 @@ export function landingPublica(tienda: string, slug: string): { storeId: string;
 export interface TiendaConfig { nombre: string; logo: string; favicon: string; banner: string; titulo: string; descripcion: string; anuncios: string[]; colorPrincipal: string; colorBoton: string; colorAcento: string; whatsapp: string; pixelMeta: string; seoTitulo: string; seoDescripcion: string; seoImagen: string }
 export function configTienda(storeId: string): TiendaConfig {
   const r = db.prepare('SELECT nombre, tienda_config FROM stores WHERE id = ?').get(storeId) as { nombre: string; tienda_config: string } | undefined;
-  const c = pj<Fila>(txt(r?.tienda_config), {}) || {};
+  return limpiarConfigTienda(pj<Fila>(txt(r?.tienda_config), {}) || {}, txt(r?.nombre));
+}
+/** Deja la configuración de la tienda con la forma correcta (también para vistas previas sin guardar). */
+export function limpiarConfigTienda(c: Fila, nombreBase: string): TiendaConfig {
   return {
-    nombre: corto(c.nombre, 60) || txt(r?.nombre), logo: url(c.logo), favicon: url(c.favicon), banner: url(c.banner),
+    nombre: corto(c.nombre, 60) || nombreBase, logo: url(c.logo), favicon: url(c.favicon), banner: url(c.banner),
     titulo: corto(c.titulo, 90), descripcion: largo(c.descripcion, 400),
     anuncios: (Array.isArray(c.anuncios) ? c.anuncios : ['ENVÍO GRATIS', 'PAGO CONTRA ENTREGA']).map((x) => corto(x, 60)).filter(Boolean).slice(0, 6),
     colorPrincipal: color(c.colorPrincipal, '#121212'), colorBoton: color(c.colorBoton, '#16a34a'), colorAcento: color(c.colorAcento, '#0f3a3f'),
