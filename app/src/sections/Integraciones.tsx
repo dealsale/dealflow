@@ -441,7 +441,7 @@ export function Integraciones({ df }: { df: DealFlowState }) {
         </div>
       )}
 
-      {GRUPOS.map((g) => {
+      {GRUPOS.filter((g) => !(df.esRestaurante && g.id === 'envios')).map((g) => { // el restaurante no despacha con transportadoras
         const items = df.integrations.filter((i) => (i.grupo || 'canales') === g.id);
         const extras = g.id === 'envios' ? 5 : g.id === 'canales' || g.id === 'publicidad' ? 1 : 0;
         if (!items.length && !extras) return null;

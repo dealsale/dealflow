@@ -13,7 +13,7 @@
  */
 import { db, pj, uid, registrarLog, siguienteNumeroPedido } from './db.js';
 import { trazar } from './trazabilidad.js';
-import { preciosDeProducto } from './precios.js';
+import { precioDesdeTexto } from './carta.js';
 
 for (const col of ["barrio TEXT NOT NULL DEFAULT ''", "pago TEXT NOT NULL DEFAULT ''", 'domicilio INTEGER NOT NULL DEFAULT 0', "entrega TEXT NOT NULL DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col}`); } catch { /* ya existe */ }
@@ -36,13 +36,22 @@ export interface CfgRestaurante {
   tiempo: string;
   pedidoMinimo: number;
   recoger: boolean;
+  /** Orden de las categorías de la carta. */
+  categorias: string[];
+  /** Mesas con su código (va en el QR de cada mesa). */
+  mesas: Mesa[];
+  /** Cómo se ve la carta en línea. */
+  web: { tema: 'claro' | 'oscuro' };
 }
+export interface Mesa { id: string; nombre: string }
 
 const HORARIO_BASE: Record<DiaSemana, DiaHorario> = Object.fromEntries(DIAS.map((d) => [d, { abierto: true, abre: '11:00', cierra: '22:00' }])) as Record<DiaSemana, DiaHorario>;
 const BASE: CfgRestaurante = {
   ciudad: '', departamento: '', zonas: [], otrosBarrios: null, usarHorario: false, horario: HORARIO_BASE,
   pagos: ['Efectivo', 'Nequi'], tiempo: '30 a 45 minutos', pedidoMinimo: 0, recoger: false,
+  categorias: [], mesas: [], web: { tema: 'claro' },
 };
+const codigoMesa = () => Math.random().toString(36).slice(2, 8);
 
 const hora = (v: unknown, def: string) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(v || '').trim()) ? String(v).trim().padStart(5, '0') : def);
 const entero = (v: unknown) => Math.max(0, Math.round(Number(String(v ?? '').replace(/[^\d.-]/g, '')) || 0));
@@ -56,17 +65,22 @@ function normalizar(c: Partial<CfgRestaurante> | Record<string, unknown>): CfgRe
   const h = (r.horario && typeof r.horario === 'object' ? r.horario : {}) as Record<string, Partial<DiaHorario>>;
   const horario = Object.fromEntries(DIAS.map((d) => [d, { abierto: h[d]?.abierto !== false, abre: hora(h[d]?.abre, HORARIO_BASE[d].abre), cierra: hora(h[d]?.cierra, HORARIO_BASE[d].cierra) }])) as Record<DiaSemana, DiaHorario>;
   const pagos = (Array.isArray(r.pagos) ? r.pagos : BASE.pagos).map((p) => texto(p, 40)).filter(Boolean).slice(0, 10);
+  const categorias = (Array.isArray(r.categorias) ? r.categorias : []).map((c) => texto(c, 40)).filter(Boolean).slice(0, 40);
+  const mesas = (Array.isArray(r.mesas) ? r.mesas : []).map((m) => ({ id: /^[a-z0-9]{4,12}$/.test(String((m as Mesa)?.id || '')) ? String((m as Mesa).id) : codigoMesa(), nombre: texto((m as Mesa)?.nombre, 30) }))
+    .filter((m) => m.nombre).slice(0, 200);
+  const web = (r.web && typeof r.web === 'object' ? r.web : {}) as Record<string, unknown>;
   return {
     ciudad: texto(r.ciudad), departamento: texto(r.departamento), zonas,
     otrosBarrios: r.otrosBarrios === null || r.otrosBarrios === undefined || r.otrosBarrios === '' ? null : entero(r.otrosBarrios),
     usarHorario: r.usarHorario === true, horario, pagos,
     tiempo: texto(r.tiempo, 60) || BASE.tiempo, pedidoMinimo: entero(r.pedidoMinimo), recoger: r.recoger === true,
+    categorias, mesas, web: { tema: web.tema === 'oscuro' ? 'oscuro' : 'claro' },
   };
 }
 
 export function cfgRestaurante(storeId: string): CfgRestaurante {
   const row = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'restaurante'").get(storeId) as { config: string } | undefined;
-  return row ? normalizar(pj<Record<string, unknown>>(row.config, {})) : { ...BASE, horario: { ...HORARIO_BASE } };
+  return row ? normalizar(pj<Record<string, unknown>>(row.config, {})) : { ...BASE, horario: { ...HORARIO_BASE }, categorias: [], mesas: [], web: { tema: 'claro' } };
 }
 export function guardarCfgRestaurante(storeId: string, parcial: Partial<CfgRestaurante>): CfgRestaurante {
   const nuevo = normalizar({ ...cfgRestaurante(storeId), ...parcial });
@@ -125,11 +139,26 @@ export function valorDomicilio(cfg: CfgRestaurante, barrio: string): { valor: nu
   return { valor: cfg.otrosBarrios, zona: '' };
 }
 
+const ETIQUETA_ESTADO: Record<string, string> = { Nuevo: 'recibido', Confirmado: 'en preparación', 'En reparto': 'en camino', Entregado: 'entregado' };
+/** Pedidos de las últimas horas del cliente. Los de la carta en línea (sin chat) quedan ligados a su chat por el celular. */
+function pedidosRecientes(storeId: string, leadId: string): { numero: number; estado: string; origen: string; total: number; items: string }[] {
+  const l = db.prepare('SELECT tel FROM leads WHERE id = ? AND store_id = ?').get(leadId, storeId) as { tel: string } | undefined;
+  const tel = String(l?.tel || '').replace(/\D/g, '').slice(-10);
+  if (tel.length === 10) db.prepare(`UPDATE orders SET lead_id = ? WHERE store_id = ? AND (lead_id = '' OR lead_id IS NULL) AND REPLACE(REPLACE(REPLACE(tel,' ',''),'+',''),'-','') LIKE ? AND created_at > datetime('now','-12 hours')`).run(leadId, storeId, `%${tel}`);
+  const filas = db.prepare(`SELECT id, numero, estado, origen, total FROM orders WHERE store_id = ? AND lead_id = ? AND estado NOT IN ('Cancelado','Devuelto') AND created_at > datetime('now','-12 hours') ORDER BY created_at DESC LIMIT 3`).all(storeId, leadId) as { id: string; numero: number; estado: string; origen: string; total: number }[];
+  return filas.map((o) => ({ ...o, items: (db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?').all(o.id) as { qty: number; nombre: string }[]).map((i) => `${i.qty}x ${i.nombre}`).join(', ') }));
+}
+
 /** Lo que el asistente debe saber del restaurante (va en su prompt, después de la carta). */
-export function contextoBot(storeId: string): string {
+export function contextoBot(storeId: string, leadId = ''): string {
   const cfg = cfgRestaurante(storeId);
   const h = estadoHorario(storeId, cfg);
   const lineas: string[] = ['DATOS DEL RESTAURANTE (son la única fuente válida; no inventes otros):'];
+  const recientes = leadId ? pedidosRecientes(storeId, leadId) : [];
+  if (recientes.length) {
+    lineas.push('- PEDIDOS QUE ESTE CLIENTE YA HIZO HOY (ya están registrados: NO los registres otra vez; si pregunta, dile en qué van):');
+    for (const o of recientes) lineas.push(`  · DF-${o.numero} (${ETIQUETA_ESTADO[o.estado] || o.estado}${o.origen === 'web' ? ', lo hizo en la carta en línea' : ''}): ${o.items}. Total ${pesos(o.total)}.`);
+  }
   if (cfg.ciudad) lineas.push(`- Ciudad: ${cfg.ciudad}${cfg.departamento ? `, ${cfg.departamento}` : ''}. Solo hacemos domicilios en esta ciudad.`);
   if (cfg.zonas.length) {
     lineas.push('- TABLA DE DOMICILIOS (barrio → valor del domicilio):');
@@ -156,7 +185,7 @@ export function contextoBot(storeId: string): string {
 
 const FORMATO = `FORMATO DE RESPUESTA (OBLIGATORIO): responde SIEMPRE en texto plano normal, como se escribe por WhatsApp, con mensajes cortos. NUNCA respondas en JSON, ni uses llaves { } ni bloques de código.`;
 const CIERRE = `FLUJO DEL CIERRE: primero muestra el "Resumen de tu pedido" (platos con cantidad y cómo los quiere, domicilio, total, dirección con barrio, nombre y forma de pago) y pregunta si está todo bien. Cuando el cliente confirme ("sí", "dale", "listo", "correcto"…), registra el pedido en ese mismo mensaje. Nunca digas que el pedido quedó registrado sin registrarlo, y no vuelvas a preguntar "¿confirmas?" si ya dijo que sí. El mensaje de confirmación con el número del pedido lo envía el sistema: tú no lo escribas.
-Usa los nombres EXACTOS de los platos de la carta. Lo que el cliente pide distinto (sin cebolla, término medio, salsa aparte) va entre paréntesis junto al plato. El total es la suma de los platos más el domicilio; el sistema lo vuelve a calcular con la carta.
+Usa los nombres EXACTOS de los platos de la carta. Entre paréntesis, junto al plato, va: el tamaño (si el plato tiene tamaños, pregúntalo siempre), los adicionales con «+» y su nombre exacto, lo que se quita con «sin», y otras indicaciones. Ejemplo: 2x Pizza Hawaiana (Mediana, + Extra queso, sin cebolla). Los adicionales suman su precio; quitar ingredientes es gratis. Un plato AGOTADO no se vende. El total es la suma de los platos más el domicilio; el sistema lo vuelve a calcular con la carta.
 El celular: si el cliente no da otro, se usa el mismo de WhatsApp (escribe WHATSAPP); no lo pidas si no hace falta.`;
 
 /** Mecánica con marcadores de texto (DeepSeek, OpenAI, Grok) para restaurantes. */
@@ -205,7 +234,7 @@ export const HERRAMIENTA_PEDIDO_RESTAURANTE = {
           properties: {
             cantidad: { type: 'integer', description: 'Unidades.' },
             producto: cadena('Nombre EXACTO del plato como aparece en la carta.'),
-            detalle: cadena('Cómo lo quiere (sin cebolla, término medio…). Vacío si nada.'),
+            detalle: cadena('Tamaño (si el plato tiene tamaños), adicionales con + y su nombre exacto, lo que se quita con «sin», y otras indicaciones. Ej: "Mediana, + Extra queso, sin cebolla". Vacío si nada.'),
           },
         },
       },
@@ -307,8 +336,13 @@ export async function crearPedidoRestaurante(storeId: string, lead: Lead, inner:
       await decir(`Dame un momento${primerNombre ? `, ${primerNombre}` : ''} 🙏 Confirmo ese plato con la cocina y ya te escriben.`);
       return 'invalido';
     }
-    const detalle = completo.includes('(') ? ' ' + completo.slice(completo.indexOf('(')).trim() : '';
-    items.push({ qty, nombre: `${String(prod.nombre)}${detalle}`, precio: preciosDeProducto(prod).unidad, productId: String(prod.id) });
+    const pr = precioDesdeTexto(prod, completo);
+    if (!pr.ok) {
+      registrarLog(storeId, 'info', 'pedido', `No se registró el pedido todavía: ${pr.motivo === 'agotado' ? `«${String(prod.nombre)}» está agotado` : `falta el tamaño de «${String(prod.nombre)}»`}.`, lead.id);
+      await decir(pr.texto);
+      return 'invalido';
+    }
+    items.push({ qty, nombre: pr.nombre, precio: pr.precio, productId: String(prod.id) });
   }
   if (!items.length || (!recoger && !direccion)) return false; // faltan datos: el asistente sigue preguntando
 
@@ -345,7 +379,8 @@ export async function crearPedidoRestaurante(storeId: string, lead: Lead, inner:
   const firma = (its: { qty: number; nombre: string }[], extra: string) => [...its.map((i) => `${i.qty}x${norm(i.nombre)}`).sort(), norm(extra)].join('|');
 
   // ¿Ya tiene un pedido de hace poco? Recibido (sin empezar) → se corrige ese mismo. Ya en cocina o en camino → no se toca.
-  const previo = db.prepare(`SELECT * FROM orders WHERE store_id = ? AND lead_id = ? AND estado IN ('Nuevo','Confirmado','En reparto') AND created_at > datetime('now','-4 hours') ORDER BY created_at DESC LIMIT 1`).get(storeId, lead.id) as Record<string, unknown> | undefined;
+  pedidosRecientes(storeId, lead.id); // liga al chat el pedido que hizo en la carta en línea con este celular
+  const previo = db.prepare(`SELECT * FROM orders WHERE store_id = ? AND lead_id = ? AND estado IN ('Nuevo','Confirmado','En reparto') AND entrega != 'mesa' AND created_at > datetime('now','-4 hours') ORDER BY created_at DESC LIMIT 1`).get(storeId, lead.id) as Record<string, unknown> | undefined;
   if (previo) {
     const itemsPrev = db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?').all(previo.id) as { qty: number; nombre: string }[];
     const igual = firma(itemsPrev, `${previo.direccion}|${previo.barrio}|${previo.pago}`) === firma(items, `${direccion}|${barrio}|${pago}`);
@@ -395,6 +430,7 @@ export async function crearPedidoRestaurante(storeId: string, lead: Lead, inner:
  */
 export async function avisoRestaurante(storeId: string, o: Record<string, unknown>, estado: string, seguimiento: boolean): Promise<{ resultado: 'enviado' | 'omitido'; detalle: string }> {
   if (seguimiento) return { resultado: 'omitido', detalle: 'Restaurante: no lleva seguimiento del día siguiente.' };
+  if (String(o.entrega || '') === 'mesa') return { resultado: 'omitido', detalle: 'Pedido de mesa: se atiende en el local, no se le escribe al cliente.' };
   const recoger = String(o.entrega || '') === 'recoger';
   const nombre = String(o.cliente || '').trim().split(/\s+/)[0] || '';
   const num = `DF-${String(o.numero)}`;

@@ -9,6 +9,7 @@ import {
 } from '../icons';
 import { Icono } from '../Icono';
 import { iconoColor } from '../Sidebar';
+import { MENU_RESTAURANTE } from '../menuRestaurante';
 
 // Los mismos íconos de colores del menú lateral de escritorio.
 const ICONOS: Record<string, () => ReactNode> = {
@@ -30,7 +31,6 @@ const VENDOR_ITEMS: { id: VendedorSection; label: string }[] = [
   { id: 'resumen', label: 'Resumen' },
   { id: 'estadisticas', label: 'Estadísticas' },
   { id: 'productos', label: 'Productos' },
-  { id: 'restaurante', label: 'Mi restaurante' },
   { id: 'landings', label: 'Tienda en línea' },
   { id: 'asistente', label: 'Asistente' },
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -96,10 +96,10 @@ export function MobileDrawer({ df }: { df: DealFlowState }) {
         </a>
 
         {df.isVendedor &&
-          VENDOR_ITEMS.filter((m) => df.puedeVerSeccion(m.id)).map((m) => (
+          (df.esRestaurante ? MENU_RESTAURANTE : VENDOR_ITEMS).filter((m) => df.puedeVerSeccion(m.id)).map((m) => (
             <div key={m.id} onClick={() => df.go(m.id)} style={itemStyle(df.section === m.id)}>
-              {icono(m.id)}
-              <span>{m.id === 'productos' && df.esRestaurante ? 'Carta' : m.label}</span>
+              {'icono' in m && typeof m.icono === 'function' ? iconoColor(m.id, (m.icono as () => ReactNode)()) : icono(m.id)}
+              <span>{m.label}</span>
               {m.id === 'pedidos' && df.hasNewOrders && (
                 <span style={{ marginLeft: 'auto', background: 'var(--df-warning-mid)', color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 7px' }}>
                   {df.newOrdersCount}

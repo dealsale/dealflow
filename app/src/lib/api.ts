@@ -1750,3 +1750,23 @@ export interface CfgRestaurante {
 export interface EstadoRestaurante { cfg: CfgRestaurante; ahora: { abierto: boolean; abre: string } }
 export const apiRestaurante = () => req<EstadoRestaurante>('/api/restaurante', 'GET');
 export const apiGuardarRestaurante = (cfg: CfgRestaurante) => req<EstadoRestaurante>('/api/restaurante', 'PUT', cfg);
+// ── Carta, restaurante en línea, mesas y cocina ──
+export interface PrecioNombre { nombre: string; precio: number }
+export interface Plato { id: string; nombre: string; descripcion: string; precio: number; categoria: string; foto: string; fotoWeb: string; tamanos: PrecioNombre[]; quitar: string[]; adicionales: PrecioNombre[]; agotado: boolean; destacado: boolean }
+export type PlatoNuevo = Omit<Plato, 'id' | 'fotoWeb'>;
+export const apiCarta = () => req<{ categorias: string[]; platos: Plato[] }>('/api/restaurante/carta', 'GET');
+export const apiGuardarPlato = (id: string | null, p: PlatoNuevo) => req<{ plato: Plato }>(id ? `/api/restaurante/platos/${encodeURIComponent(id)}` : '/api/restaurante/platos', id ? 'PUT' : 'POST', p);
+export const apiBorrarPlato = (id: string) => req<{ ok: true }>(`/api/restaurante/platos/${encodeURIComponent(id)}`, 'DELETE');
+export const apiAgotado = (id: string, agotado: boolean) => req<{ ok: true }>(`/api/restaurante/platos/${encodeURIComponent(id)}/agotado`, 'POST', { agotado });
+export const apiCategorias = (b: { categorias?: string[]; renombrar?: { de: string; a: string }; borrar?: string }) => req<{ categorias: string[] }>('/api/restaurante/categorias', 'PUT', b);
+export interface RestauranteEnLinea { url: string; qr: string; membresia: MembresiaTienda; dominio: DominioLandings; tienda: TiendaConfig; tema: 'claro' | 'oscuro' }
+export const apiRestauranteEnLinea = () => req<RestauranteEnLinea>('/api/restaurante/en-linea', 'GET');
+export const apiGuardarRestauranteEnLinea = (b: { tienda?: Partial<TiendaConfig>; tema?: 'claro' | 'oscuro' }) => req<{ tienda: TiendaConfig; tema: 'claro' | 'oscuro' }>('/api/restaurante/en-linea', 'PUT', b);
+export interface MesaQR { id: string; nombre: string; url: string; qr: string }
+export const apiMesas = () => req<{ mesas: MesaQR[] }>('/api/restaurante/mesas', 'GET');
+export const apiGuardarMesas = (mesas: { id?: string; nombre: string }[]) => req<{ mesas: MesaQR[] }>('/api/restaurante/mesas', 'PUT', { mesas });
+export interface PedidoCocina { id: string; numero: number; estado: string; cliente: string; entrega: string; mesa: string; barrio: string; pago: string; total: number; nota: string; origen: string; creado: string; items: { qty: number; nombre: string }[] }
+export const apiCocina = () => req<{ pedidos: PedidoCocina[] }>('/api/restaurante/cocina', 'GET');
+export interface ResumenRestaurante { hoy: { pedidos: number; ventas: number; ticket: number }; ayer: { pedidos: number; ventas: number }; activos: { recibidos: number; preparando: number; listos: number }; origen: { whatsapp: number; web: number; mesa: number }; top: { nombre: string; qty: number }[]; agotados: number; abierto: boolean; abre: string; mesas: number; platos: number }
+export const apiResumenRestaurante = () => req<ResumenRestaurante>('/api/restaurante/resumen', 'GET');
+

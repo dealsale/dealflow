@@ -1296,7 +1296,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
             <>
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 8 }}>Entrega</div>
               <div style={{ background: 'var(--df-surface-2)', border: '1px solid var(--df-border)', borderRadius: 10, padding: 12, marginBottom: 16, fontSize: 13, lineHeight: 1.6 }}>
-                <div><b>{sel.entrega === 'recoger' ? 'Recoge en el local' : 'Domicilio'}</b>{sel.entrega !== 'recoger' && sel.barrio ? ` · ${sel.barrio}` : ''}{sel.entrega !== 'recoger' ? ` · ${sel.domicilio ? '$' + sel.domicilio.toLocaleString('es-CO') : 'gratis'}` : ''}</div>
+                <div><b>{sel.entrega === 'mesa' ? `🍽️ ${sel.barrio || 'Mesa'}` : sel.entrega === 'recoger' ? 'Recoge en el local' : 'Domicilio'}</b>{sel.entrega === 'domicilio' || !sel.entrega ? `${sel.barrio ? ` · ${sel.barrio}` : ''} · ${sel.domicilio ? '$' + sel.domicilio.toLocaleString('es-CO') : 'gratis'}` : ''}</div>
                 {sel.pago && <div>Pago: <b>{sel.pago}</b></div>}
                 {sel.pasoRest && df.puede('pedidos_editar') && (
                   <button onClick={() => sel.setEstado(sel.pasoRest!.estado)} style={{ marginTop: 10, border: 'none', borderRadius: 8, padding: '8px 16px', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, cursor: 'pointer', background: 'var(--df-brand)', color: '#fff' }}>{sel.pasoRest.label}</button>
@@ -1335,7 +1335,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
                 ariaLabel="Cambiar estado del pedido"
                 value={sel.estado}
                 onChange={(v) => sel.setEstado(v as typeof sel.estado)}
-                options={sel.estadosDisponibles.map((e) => ({ value: e, label: etiquetaEstado(e, sel.restaurante) }))}
+                options={sel.estadosDisponibles.map((e) => ({ value: e, label: etiquetaEstado(e, sel.restaurante, sel.entrega || '') }))}
               />
             </div>
             <button

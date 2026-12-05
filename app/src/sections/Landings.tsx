@@ -755,7 +755,7 @@ function ComentariosTestimonio({ t, onChange }: { t: LandingDatos['testimonios']
 }
 
 // ── Dominio propio ─────────────────────────────────────────────────────
-function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; landings: LandingResumen[]; enLinea: boolean; onCambio: (d: DominioLandings) => void }) {
+export function DominioCard({ d, landings, enLinea, onCambio, restaurante = false }: { d: DominioLandings; landings: LandingResumen[]; enLinea: boolean; onCambio: (d: DominioLandings) => void; restaurante?: boolean }) {
   const [abierto, setAbierto] = useState(!!d.dominio && d.estado !== 'activo');
   const [valor, setValor] = useState('');
   const [ocupado, setOcupado] = useState(false);
@@ -803,7 +803,7 @@ function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; l
       <button onClick={() => setAbierto(!abierto)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, background: 'none', border: 'none', padding: '12px 14px', fontFamily: 'inherit', cursor: 'pointer', textAlign: 'left', color: 'var(--df-text-strong)' }}>
         <Icono nombre="web" tam={18} degradado />
         <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ fontWeight: 700, fontSize: 14 }}>{d.raiz ? 'Dirección de tu tienda' : 'Dominio propio'}</span>
+          <span style={{ fontWeight: 700, fontSize: 14 }}>{d.raiz ? (restaurante ? 'Dirección de tu restaurante' : 'Dirección de tu tienda') : 'Dominio propio'}</span>
           <span style={{ display: 'block', fontSize: 12.5, color: 'var(--df-text-muted)' }}>{d.dominio ? <>{d.dominio} · {activo ? <b style={{ color: 'var(--df-success, #16a34a)' }}>Activo</b> : <b style={{ color: 'var(--df-warning)' }}>Pendiente</b>}</> : d.raiz ? <><b style={{ color: 'var(--df-text-body)' }}>{d.sub}.{d.raiz}</b> · gratis · o conecta tu propio dominio</> : 'Muestra tus landings en tutienda.com/producto'}</span>
         </span>
         <span style={{ color: 'var(--df-text-faint)', fontSize: 11, transform: abierto ? 'rotate(180deg)' : 'none' }}>▼</span>
@@ -813,8 +813,8 @@ function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; l
           {d.raiz && (
             <div style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}><IcoTexto n="regalo" tam={14} degradado />Tu dirección gratis</div>
-              {!enLinea && <div style={{ fontSize: 12.5, background: 'var(--df-warning-subtle-2, #FFFBEB)', border: '1px solid var(--df-warning-border, #FDE68A)', borderRadius: 8, padding: '7px 10px', color: 'var(--df-text-body)' }}><IcoTexto n="pausa" tam={13} />Tu tienda está en pausa: quien abra la dirección ve «Tienda en pausa». Se enciende sola cuando actives la membresía (arriba). Para cambiar el nombre de la dirección también necesitas la membresía activa.</div>}
-              {enLinea && !publicadas.length && <div style={{ fontSize: 12.5, background: 'var(--df-bg)', border: '1px solid var(--df-border)', borderRadius: 8, padding: '7px 10px', color: 'var(--df-text-body)' }}>Aún no tienes productos publicados: tu dirección muestra «Pronto tendremos productos disponibles». Publica al menos uno.</div>}
+              {!enLinea && <div style={{ fontSize: 12.5, background: 'var(--df-warning-subtle-2, #FFFBEB)', border: '1px solid var(--df-warning-border, #FDE68A)', borderRadius: 8, padding: '7px 10px', color: 'var(--df-text-body)' }}><IcoTexto n="pausa" tam={13} />{restaurante ? 'Tu restaurante en línea está en pausa: quien abra la dirección ve «Restaurante en pausa».' : 'Tu tienda está en pausa: quien abra la dirección ve «Tienda en pausa».'} Se enciende sola cuando actives la membresía (arriba). Para cambiar el nombre de la dirección también necesitas la membresía activa.</div>}
+              {enLinea && !restaurante && !publicadas.length && <div style={{ fontSize: 12.5, background: 'var(--df-bg)', border: '1px solid var(--df-border)', borderRadius: 8, padding: '7px 10px', color: 'var(--df-text-body)' }}>Aún no tienes productos publicados: tu dirección muestra «Pronto tendremos productos disponibles». Publica al menos uno.</div>}
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 13 }}>
                 <span style={{ color: 'var(--df-text-muted)' }}>https://</span>
                 <input value={sub} onChange={(e) => setSub(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} aria-label="Nombre de tu tienda en la dirección" style={{ ...inp, width: 170, padding: '5px 8px' }} />
@@ -823,7 +823,7 @@ function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; l
                   ? <button onClick={() => void accion(() => apiSubdominio(sub))} disabled={ocupado || sub.length < 3 || !enLinea} title={enLinea ? undefined : 'Activa la membresía para cambiar la dirección'} style={{ ...btnPri, padding: '5px 10px', opacity: ocupado || sub.length < 3 || !enLinea ? 0.6 : 1 }}>Guardar</button>
                   : <a href={`https://${d.sub}.${d.raiz}`} target="_blank" rel="noreferrer" style={{ ...btn, padding: '5px 10px', textDecoration: 'none' }}>Abrir ↗</a>}
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--df-text-faint)' }}>Tu tienda queda en {d.sub}.{d.raiz} y cada producto en {d.sub}.{d.raiz}/nombre-del-producto. Si cambias el nombre, los enlaces anteriores dejan de funcionar.</div>
+              <div style={{ fontSize: 11.5, color: 'var(--df-text-faint)' }}>{restaurante ? <>Tu carta queda en {d.sub}.{d.raiz}. Si cambias el nombre, los QR que ya imprimiste y los enlaces anteriores dejan de funcionar.</> : <>Tu tienda queda en {d.sub}.{d.raiz} y cada producto en {d.sub}.{d.raiz}/nombre-del-producto. Si cambias el nombre, los enlaces anteriores dejan de funcionar.</>}</div>
             </div>
           )}
           {d.raiz && !d.dominio && <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4 }}><IcoTexto n="web" tam={14} degradado />¿Tienes tu propio dominio? (opcional)</div>}
@@ -877,7 +877,7 @@ function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; l
                 </div>
               )}
               {d.detalle && (activo || !d.diag || d.detalle !== d.diag.dnsDetalle) && <div style={{ fontSize: 12.5, borderRadius: 8, padding: '8px 10px', background: activo ? 'var(--df-success-subtle, #dcfce7)' : 'var(--df-warning-subtle, #fef3c7)', color: activo ? 'var(--df-success, #166534)' : 'var(--df-text-body)' }}>{d.detalle}</div>}
-              {activo && (
+              {activo && !restaurante && (
                 <Campo label="Página que se abre en tu dominio sin nada después (tutienda.com)">
                   <select value={d.inicio} onChange={(e) => void accion(() => apiInicioDominio(e.target.value))} style={inp}>
                     <option value="">Todos mis productos (recomendado)</option>
@@ -899,7 +899,7 @@ function DominioCard({ d, landings, enLinea, onCambio }: { d: DominioLandings; l
 }
 
 // ── Membresía ──────────────────────────────────────────────────────────
-function MembresiaCard({ m }: { m: MembresiaTienda }) {
+export function MembresiaCard({ m, restaurante = false }: { m: MembresiaTienda; restaurante?: boolean }) {
   const [ocupado, setOcupado] = useState(false);
   const pagar = async () => {
     setOcupado(true);
@@ -924,10 +924,10 @@ function MembresiaCard({ m }: { m: MembresiaTienda }) {
     <div style={{ ...card, padding: '18px 18px', marginBottom: 16, display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', background: 'linear-gradient(135deg, var(--df-purple-subtle, #f5f3ff), var(--df-surface))', borderColor: 'var(--df-purple-border, var(--df-border))' }}>
       <Icono nombre="bolsa" tam={34} degradado />
       <div style={{ flex: 1, minWidth: 240 }}>
-        <div style={{ fontWeight: 800, fontSize: 16 }}>{m.enGracia ? 'Tu membresía venció: renuévala para que tu tienda siga en línea' : 'Activa tu Tienda en línea'}</div>
+        <div style={{ fontWeight: 800, fontSize: 16 }}>{m.enGracia ? `Tu membresía venció: renuévala para que tu ${restaurante ? 'restaurante' : 'tienda'} siga en línea` : restaurante ? 'Activa tu Restaurante en línea' : 'Activa tu Tienda en línea'}</div>
         <div style={{ fontSize: 13, color: 'var(--df-text-body)', marginTop: 3 }}>
-          <b>{pesos(m.precio)} al mes.</b> Productos y landings ilimitados, dirección gratis para tu tienda, tu propio dominio y pedidos directo a DealFlow.
-          {!m.enGracia && ' Puedes armar tus productos desde ya; se publican al activar.'}
+          <b>{pesos(m.precio)} al mes.</b> {restaurante ? 'Tu carta en línea con pedidos a domicilio y QR en las mesas, dirección gratis, tu propio dominio y pedidos directo a DealFlow.' : 'Productos y landings ilimitados, dirección gratis para tu tienda, tu propio dominio y pedidos directo a DealFlow.'}
+          {!m.enGracia && (restaurante ? ' Puedes armar tu carta desde ya; se publica al activar.' : ' Puedes armar tus productos desde ya; se publican al activar.')}
         </div>
       </div>
       <button onClick={() => void pagar()} disabled={ocupado} className="df-btn-primary" style={{ ...btnPri, padding: '11px 18px', fontSize: 14 }}>{ocupado ? 'Abriendo…' : 'Activar membresía'}</button>

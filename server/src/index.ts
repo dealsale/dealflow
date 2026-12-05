@@ -151,6 +151,11 @@ app.use(async (req, res, next) => {
   const humano = !/bot|crawl|spider|facebookexternalhit/i.test(String(req.headers['user-agent'] || ''));
   // Raíz: la página de inicio de la tienda (todos sus productos, o la landing que eligió).
   if (m && !m[1]) {
+    // Restaurante: su carta en línea (con ?mesa=<código> si viene del QR de una mesa).
+    if ((await import('./restaurante.js')).esRestaurante(storeId)) {
+      if (!L.tiendaEnLinea(storeId)) return res.status(404).type('html').send(L.paginaNoDisponible(L.configTienda(storeId), 'Restaurante en pausa', 'Este restaurante no está recibiendo pedidos en línea en este momento. Vuelve pronto.'));
+      return res.type('html').send(await (await import('./carta.js')).paginaCarta(storeId, { origen, mesa: String(req.query.mesa || '') }));
+    }
     const ini = L.inicioTienda(storeId, '/', origen);
     if (!ini) return res.status(404).type('html').send(L.paginaNoDisponible(L.configTienda(storeId), 'Tienda en pausa', 'Esta tienda no está disponible en este momento. Vuelve pronto.'));
     if (ini.landingId && humano) L.contarVista(ini.landingId);
@@ -200,8 +205,12 @@ app.get('/l/:tienda', async (req, res) => {
   const L = await import('./landings.js');
   const t = String(req.params.tienda).toLowerCase();
   const s = db.prepare('SELECT id FROM stores WHERE slug = ?').get(t) as { id: string } | undefined;
-  const ini = s ? L.inicioTienda(s.id, `/l/${t}/`, BASE_PUBLICA) : null;
   res.setHeader('Cache-Control', 'no-cache');
+  if (s && (await import('./restaurante.js')).esRestaurante(s.id)) {
+    if (!L.tiendaEnLinea(s.id)) return res.status(404).type('html').send(L.paginaNoDisponible(L.configTienda(s.id), 'Restaurante en pausa', 'Este restaurante no está recibiendo pedidos en línea en este momento. Vuelve pronto.'));
+    return res.type('html').send(await (await import('./carta.js')).paginaCarta(s.id, { origen: BASE_PUBLICA, mesa: String(req.query.mesa || '') }));
+  }
+  const ini = s ? L.inicioTienda(s.id, `/l/${t}/`, BASE_PUBLICA) : null;
   if (!ini) return res.status(404).type('html').send(L.paginaNoDisponible(s ? L.configTienda(s.id) : null, s ? 'Tienda en pausa' : 'Página no disponible', s ? 'Esta tienda no está disponible en este momento. Vuelve pronto.' : 'Esta página no existe.'));
   res.type('html').send(ini.html);
 });
@@ -230,6 +239,13 @@ app.get('/l/:tienda/:slug', async (req, res) => {
   }
   res.type('html').send(L.renderLanding(l.datos, { id: l.id, inicio: `/l/${t}/`, tienda: L.configTienda(l.storeId), url: `${BASE_PUBLICA}/l/${t}/${String(req.params.slug).toLowerCase()}` }));
 });
+// Pedido desde la carta en línea de un restaurante (o desde el QR de una mesa).
+app.post('/l/api/carta/:storeId/pedido', async (req, res) => {
+  const ip = ipCliente(req) || String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const r = await (await import('./carta.js')).pedidoWeb(String(req.params.storeId), req.body || {}, ip);
+  if ('error' in r) return res.status(400).json(r);
+  res.json(r);
+});
 // Las landings en modo código servidas aisladas (origen "null") llaman este endpoint
 // desde otro origen: se permite sin cookies (no usa sesión).
 app.options('/l/api/:id/pedido', (_req, res) => { res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' }); res.status(204).end(); });
@@ -253,7 +269,7 @@ app.get('/salud', (_req, res) =>
   res.json({
     ok: true,
     // Marca de build para saber qué versión está en vivo (sube al desplegar).
-    build: 'restaurantes-f2-tiendas-12051653',
+    build: 'restaurantes-f3-carta-12051241',
     // Con el volumen de Railway montado en /srv/data, esto lo confirma.
     datosPersistentes: process.env.RAILWAY_VOLUME_MOUNT_PATH === '/srv/data' || undefined,
     // Diagnóstico de almacenamiento: si dataDir NO apunta al volumen, la base es

@@ -24,6 +24,7 @@ import {
 } from './icons';
 import type { AdminSection, VendedorSection } from '../types';
 import { EnlaceApp } from './EnlaceApp';
+import { MENU_RESTAURANTE } from './menuRestaurante';
 import { urlDe } from '../lib/rutas';
 import { useEffect, useState } from 'react';
 
@@ -66,7 +67,7 @@ export const COLOR_SECCION: Record<string, string> = {
   resumen: '#60A5FA', estadisticas: '#A78BFA', productos: '#F472B6', landings: '#34D399', asistente: '#22D3EE',
   whatsapp: '#25D366', logistica: '#FBBF24', pedidos: '#FB923C', leads: '#F87171', crm: '#38BDF8',
   comentarios: '#C084FC', marketing: '#E879F9', anuncios: '#818CF8', biblioteca: '#FACC15', dealshop: '#2DD4BF',
-  equipo: '#93C5FD', integraciones: '#A3E635', restaurante: '#FB923C',
+  equipo: '#93C5FD', integraciones: '#A3E635', restaurante: '#FB923C', cocina: '#F97316', mesas: '#C4B5FD',
   // Admin
   contabilidad: '#34D399', planes: '#FBBF24', cuentas: '#60A5FA',
 };
@@ -119,12 +120,23 @@ export function Sidebar({ df }: { df: DealFlowState }) {
         <span style={{ color: '#fff', fontWeight: 800, fontSize: 17, letterSpacing: '-0.02em' }}>DealFlow</span>
       </a>
 
-      {df.isVendedor && (
+      {df.isVendedor && df.esRestaurante && (
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {MENU_RESTAURANTE.map((m) => item(m.id, m.icono(), m.label,
+            m.id === 'pedidos' ? df.hasNewOrders && (
+              <span style={{ marginLeft: 'auto', background: 'var(--df-warning-mid)', color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 7px' }}>
+                {df.newOrdersCount}
+              </span>
+            )
+              : m.id === 'whatsapp' ? df.waConnected && <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--df-brand-mid)', marginLeft: 'auto' }} /> : undefined))}
+        </nav>
+      )}
+
+      {df.isVendedor && !df.esRestaurante && (
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {item('resumen', <IconResumen />, 'Resumen')}
           {item('estadisticas', <IconEstadisticas />, 'Estadísticas')}
-          {item('productos', <IconProductos />, df.esRestaurante ? 'Carta' : 'Productos')}
-          {item('restaurante', <Icono nombre="moto" tam={17} grosor={1.8} />, 'Mi restaurante')}
+          {item('productos', <IconProductos />, 'Productos')}
           {item('landings', <IconLandings />, 'Tienda en línea')}
           {item('asistente', <IconAsistente />, 'Asistente')}
           {item(

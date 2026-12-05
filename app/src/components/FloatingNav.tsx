@@ -22,6 +22,7 @@ import {
 } from './icons';
 import type { AdminSection, VendedorSection } from '../types';
 import { EnlaceApp } from './EnlaceApp';
+import { MENU_RESTAURANTE } from './menuRestaurante';
 import { urlDe } from '../lib/rutas';
 
 /**
@@ -69,11 +70,13 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
               boxShadow: '0 26px 60px -18px rgba(0,0,0,.65)', display: 'flex', flexDirection: 'column', gap: 2,
             }}
           >
-            {df.isVendedor && (
+            {df.isVendedor && df.esRestaurante && MENU_RESTAURANTE.map((m) => item(m.id, m.icono(), m.label, m.id === 'pedidos' && df.hasNewOrders ? (
+              <span style={{ background: 'var(--df-warning-mid)', color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 7px' }}>{df.newOrdersCount}</span>
+            ) : undefined))}
+            {df.isVendedor && !df.esRestaurante && (
               <>
                 {item('resumen', <IconResumen />, 'Resumen')}
-                {item('productos', <IconProductos />, df.esRestaurante ? 'Carta' : 'Productos')}
-                {item('restaurante', <Icono nombre="moto" tam={17} grosor={1.8} />, 'Mi restaurante')}
+                {item('productos', <IconProductos />, 'Productos')}
                 {item('landings', <IconLandings />, 'Tienda en línea')}
                 {item('asistente', <IconAsistente />, 'Asistente')}
                 {item('whatsapp', <IconWhatsApp />, 'WhatsApp', df.waConnected && <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--df-brand-mid)' }} />)}

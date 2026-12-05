@@ -181,6 +181,7 @@ import type {
   VendedorSection,
 } from '../types';
 import { COLOR_ETIQUETA, ETIQUETAS_CRM } from '../types';
+import { SECCIONES_RESTAURANTE, SOLO_RESTAURANTE } from '../components/menuRestaurante';
 import { leerRuta, escribirRuta, useRecordado, recordado, recordar, type Ruta } from '../lib/rutas';
 import type { Bundle, MensajeBloque, MensajeInicialVar } from '../types';
 
@@ -1160,20 +1161,24 @@ export function useDealFlowState() {
 
   // Roles de tienda: el dueño ve todo; el agente solo estas secciones.
   // Cada sección se abre con un permiso del rol del colaborador (Equipo → Roles).
-  const SECCION_PERMISO: Partial<Record<VendedorSection, string>> = { crm: 'chats', comentarios: 'chats', pedidos: 'pedidos', leads: 'leads', productos: 'productos', logistica: 'despachar', resumen: 'estadisticas', estadisticas: 'estadisticas' };
+  const SECCION_PERMISO: Partial<Record<VendedorSection, string>> = { crm: 'chats', comentarios: 'chats', pedidos: 'pedidos', leads: 'leads', productos: 'productos', cocina: 'pedidos', mesas: 'pedidos', logistica: 'despachar', resumen: 'estadisticas', estadisticas: 'estadisticas' };
   const seccionesAgente = (): VendedorSection[] => {
     const p = permisosRef.current;
     if (!p) return ['productos', 'crm', 'comentarios', 'leads', 'pedidos', 'logistica'];
     return (Object.entries(SECCION_PERMISO) as [VendedorSection, string][]).filter(([, x]) => p.includes(x)).map(([sec]) => sec);
   };
   const esAgente = apiMode && sessionUser?.role === 'vendedor' && sessionUser?.esDueno === false;
-  // Restaurante: sin las secciones propias de una tienda online (despachos, biblioteca de productos, DealShop…).
+  // Restaurante: es otro programa, con su propio menú (Cocina, Mesas, Carta…) y sin lo de la tienda online.
   const esRestaurante = sessionUser?.tipoNegocio === 'restaurante';
-  const SOLO_TIENDA: VendedorSection[] = ['logistica', 'leads', 'biblioteca', 'dealshop', 'landings', 'marketing'];
-  const puedeVerSeccion = (sec: VendedorSection) => (sec !== 'restaurante' || esRestaurante) && (!esRestaurante || !SOLO_TIENDA.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
+  const puedeVerSeccion = (sec: VendedorSection) => (esRestaurante ? SECCIONES_RESTAURANTE.includes(sec) : !SOLO_RESTAURANTE.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
   /** ¿El usuario puede hacer esto? (el dueño, todo). */
   const puede = (permiso: string) => !esAgente || (sessionUser?.permisos || permisosRef.current || ['chats', 'leads', 'pedidos', 'pedidos_editar', 'productos', 'productos_editar']).includes(permiso);
   const inicioAgente = (): VendedorSection => seccionesAgente()[0] || 'crm';
+  // Restaurante y tienda son dos programas: una dirección del otro (ej. /leads en un restaurante) lleva al inicio.
+  useEffect(() => {
+    if (!sessionUser || mode !== 'vendedor' || esAgente) return;
+    if (esRestaurante ? !SECCIONES_RESTAURANTE.includes(section) : SOLO_RESTAURANTE.includes(section)) setSection('resumen');
+  }, [sessionUser, mode, section, esRestaurante, esAgente]);
 
   // ── Direcciones por página (F5 deja al usuario donde estaba) ──
   const rutaLista = useRef(false);
@@ -1446,8 +1451,8 @@ export function useDealFlowState() {
       itemsResumen: resumenItems(o.items),
       itemsDecorated: o.items.map((it) => ({ ...it, precioFmt: '' })), // solo mostramos el total del pedido
       pillStyle: pill(cfg),
-      estadoLabel: etiquetaEstado(o.estado, esRestaurante),
-      pasoRest: esRestaurante ? pasoRestaurante(o.estado, o.entrega === 'recoger') : null,
+      estadoLabel: etiquetaEstado(o.estado, esRestaurante, o.entrega || ''),
+      pasoRest: esRestaurante ? pasoRestaurante(o.estado, o.entrega || 'domicilio') : null,
       restaurante: esRestaurante,
       hasNext: !!cfg.next,
       isDone: !cfg.next,
@@ -1469,7 +1474,7 @@ export function useDealFlowState() {
       timeline: esRestaurante ? (['Nuevo', 'Confirmado', 'En reparto', 'Entregado'] as EstadoPedido[]).map((est, i, pasos) => {
         const done = o.estado !== 'Cancelado' && i <= pasos.indexOf(o.estado);
         return {
-          estado: etiquetaEstado(est, true),
+          estado: etiquetaEstado(est, true, o.entrega || ''),
           dotStyle: { width: '10px', height: '10px', borderRadius: '50%', background: done ? ESTADOS[est].color : 'var(--df-border)', flexShrink: 0 },
           labelStyle: { fontSize: '13px', fontWeight: done ? 600 : 400, color: done ? 'var(--df-text-strong)' : 'var(--df-text-faint)' },
         };

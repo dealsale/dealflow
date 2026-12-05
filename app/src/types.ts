@@ -310,6 +310,8 @@ export type VendedorSection =
   | 'estadisticas'
   | 'productos'
   | 'restaurante'
+  | 'cocina'
+  | 'mesas'
   | 'asistente'
   | 'whatsapp'
   | 'logistica'

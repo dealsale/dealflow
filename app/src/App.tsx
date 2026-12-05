@@ -29,6 +29,7 @@ import { MobileDrawer } from './components/mobile/MobileDrawer';
 import { MobileHeader } from './components/mobile/MobileHeader';
 import { MobileOrderSheet } from './components/mobile/MobileOrderSheet';
 import { useDealFlowState } from './hooks/useDealFlowState';
+import type { VendedorSection } from './types';
 import type { DealFlowState } from './hooks/useDealFlowState';
 import { useIsMobile } from './hooks/useIsMobile';
 import { Asistente } from './sections/Asistente';
@@ -45,6 +46,11 @@ import { BodegaDFAdminPanel } from './components/BodegaDFAdmin';
 import { Marketing } from './sections/Marketing';
 import { Comentarios } from './sections/Comentarios';
 import { Restaurante } from './sections/Restaurante';
+import { Carta } from './sections/restaurante/Carta';
+import { Cocina } from './sections/restaurante/Cocina';
+import { Mesas } from './sections/restaurante/Mesas';
+import { EnLinea } from './sections/restaurante/EnLinea';
+import { ResumenRest } from './sections/restaurante/ResumenRest';
 import { AdsManager } from './sections/AdsManager';
 import { Biblioteca } from './sections/Biblioteca';
 import { Landings } from './sections/Landings';
@@ -458,10 +464,10 @@ function DesktopApp({ df }: { df: DealFlowState }) {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Header df={df} />
         <main style={{ flex: 1, overflowY: 'auto', padding: '26px 28px 40px' }}>
-          {df.isVendedor && df.section === 'resumen' && <Resumen df={df} />}
+          {df.isVendedor && df.section === 'resumen' && (df.esRestaurante ? <ResumenRest ir={(x) => df.go(x as VendedorSection)} /> : <Resumen df={df} />)}
           {df.isVendedor && df.section === 'estadisticas' && <Estadisticas df={df} />}
-          {df.isVendedor && df.section === 'productos' && <Productos df={df} />}
-          {df.isVendedor && df.section === 'landings' && <Landings df={df} />}
+          {df.isVendedor && df.section === 'productos' && (df.esRestaurante ? <Carta /> : <Productos df={df} />)}
+          {df.isVendedor && df.section === 'landings' && (df.esRestaurante ? <EnLinea /> : <Landings df={df} />)}
           {df.isVendedor && df.section === 'asistente' && <Asistente df={df} />}
           {df.isVendedor && df.section === 'whatsapp' && <WhatsAppSection df={df} />}
           {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
@@ -472,6 +478,8 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
           {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
+          {df.isVendedor && df.esRestaurante && df.section === 'cocina' && <Cocina />}
+          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} />}
           {df.isVendedor && df.section === 'logistica' && <Logistica df={df} />}
           {df.isVendedor && df.section === 'pedidos' && <Pedidos df={df} />}
           {df.isVendedor && df.section === 'leads' && <Leads df={df} />}
@@ -514,13 +522,13 @@ function MobileApp({ df }: { df: DealFlowState }) {
       <MobileHeader df={df} />
 
       <main style={{ flex: 1, overflowY: 'auto', padding: '18px 16px 90px' }}>
-        {df.isVendedor && df.section === 'resumen' && <MResumen df={df} />}
+        {df.isVendedor && df.section === 'resumen' && (df.esRestaurante ? <ResumenRest ir={(x) => df.go(x as VendedorSection)} /> : <MResumen df={df} />)}
         {df.isVendedor && df.section === 'estadisticas' && <Estadisticas df={df} />}
         {df.isVendedor && df.section === 'logistica' && <Logistica df={df} />}
         {df.isVendedor && df.section === 'pedidos' && <MPedidos df={df} />}
-        {df.isVendedor && df.section === 'productos' && <Productos df={df} />}
+        {df.isVendedor && df.section === 'productos' && (df.esRestaurante ? <Carta /> : <Productos df={df} />)}
         {df.isVendedor && df.section === 'crm' && <MCRM df={df} />}
-        {df.isVendedor && df.section === 'landings' && <Landings df={df} />}
+        {df.isVendedor && df.section === 'landings' && (df.esRestaurante ? <EnLinea /> : <Landings df={df} />)}
         {df.isVendedor && df.section === 'leads' && <MLeads df={df} />}
         {df.isVendedor && df.section === 'asistente' && <Asistente df={df} />}
         {df.isVendedor && df.section === 'whatsapp' && <WhatsAppSection df={df} />}
@@ -532,6 +540,8 @@ function MobileApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
           {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
+          {df.isVendedor && df.esRestaurante && df.section === 'cocina' && <Cocina />}
+          {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} />}
         {df.isVendedor && df.section === 'integraciones' && <Integraciones df={df} />}
         {df.isAdmin && <AdminContent df={df} />}
       </main>

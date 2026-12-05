@@ -279,7 +279,7 @@ export function copiarMediaPublica(src: string, dstStore: string): string {
 }
 
 /** Foto del producto (privada, /api/media/… o data URL) → copia pública para la landing. */
-function hacerPublica(storeId: string, src: string): string {
+export function hacerPublica(storeId: string, src: string): string {
   try {
     if (src.startsWith('data:')) { const r = subirImagen(storeId, src); return 'url' in r ? r.url : ''; }
     const m = /^\/api\/media\/([^/]+)\/([^/?#]+)/.exec(src);

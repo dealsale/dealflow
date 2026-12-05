@@ -1208,8 +1208,112 @@ api.get('/restaurante', requireAuth, requireStore, async (req, res) => {
 api.put('/restaurante', requireAuth, requireStore, requireOwner, async (req, res) => {
   const r = await import('./restaurante.js');
   const sid = req.user!.storeId!;
-  const cfg = r.guardarCfgRestaurante(sid, req.body || {});
+  // La carta, las mesas y el diseño se guardan en sus propias pantallas: aquí no se pisan.
+  const { categorias: _c, mesas: _m, web: _w, ...ajustes } = (req.body || {}) as Record<string, unknown>;
+  const cfg = r.guardarCfgRestaurante(sid, ajustes);
   res.json({ cfg, ahora: r.estadoHorario(sid, cfg) });
+});
+
+
+// ── Cocina: pedidos activos con sus platos (la pantalla se refresca sola) ─────
+api.get('/restaurante/cocina', requireAuth, requireStore, (req, res) => {
+  const sid = req.user!.storeId!;
+  const filas = db.prepare(`SELECT id, numero, estado, cliente, entrega, barrio, pago, total, nota, origen, created_at FROM orders
+    WHERE store_id = ? AND estado IN ('Nuevo','Confirmado','En reparto') AND created_at > datetime('now','-24 hours') ORDER BY created_at ASC LIMIT 150`).all(sid) as Record<string, unknown>[];
+  const items = db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?');
+  res.json({ pedidos: filas.map((o) => ({
+    id: o.id, numero: o.numero, estado: o.estado, cliente: o.cliente || '', entrega: o.entrega || 'domicilio', mesa: o.entrega === 'mesa' ? o.barrio : '',
+    barrio: o.entrega === 'mesa' ? '' : o.barrio || '', pago: o.pago || '', total: Number(o.total) || 0, nota: String(o.nota || ''), origen: o.origen || '',
+    creado: String(o.created_at || '').replace(' ', 'T') + 'Z', items: items.all(o.id) as { qty: number; nombre: string }[],
+  })) });
+});
+
+// ── Resumen del restaurante (hoy en Colombia) ─────────────────────────────
+api.get('/restaurante/resumen', requireAuth, requireStore, async (req, res) => {
+  const sid = req.user!.storeId!;
+  const dia = (desfase: number) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM orders WHERE store_id = ? AND estado != 'Cancelado' AND date(created_at,'-5 hours') = date('now','-5 hours', ?)`).get(sid, `${desfase} days`) as { n: number; v: number };
+  const hoy = dia(0), ayer = dia(-1);
+  const act = db.prepare(`SELECT estado, COUNT(*) n FROM orders WHERE store_id = ? AND estado IN ('Nuevo','Confirmado','En reparto') AND created_at > datetime('now','-24 hours') GROUP BY estado`).all(sid) as { estado: string; n: number }[];
+  const n = (e: string) => act.find((a) => a.estado === e)?.n || 0;
+  const org = db.prepare(`SELECT CASE WHEN entrega = 'mesa' THEN 'mesa' WHEN origen = 'web' THEN 'web' ELSE 'whatsapp' END o, COUNT(*) n FROM orders WHERE store_id = ? AND estado != 'Cancelado' AND date(created_at,'-5 hours') = date('now','-5 hours') GROUP BY o`).all(sid) as { o: string; n: number }[];
+  const top = db.prepare(`SELECT p.nombre, SUM(i.qty) qty FROM order_items i JOIN orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id WHERE o.store_id = ? AND o.estado != 'Cancelado' AND o.created_at > datetime('now','-7 days') GROUP BY p.id ORDER BY qty DESC LIMIT 5`).all(sid) as { nombre: string; qty: number }[];
+  const r = await import('./restaurante.js');
+  const cfg = r.cfgRestaurante(sid);
+  const h = r.estadoHorario(sid, cfg);
+  const platos = (await import('./carta.js')).cartaDe(sid).platos;
+  res.json({
+    hoy: { pedidos: hoy.n, ventas: hoy.v, ticket: hoy.n ? Math.round(hoy.v / hoy.n) : 0 }, ayer: { pedidos: ayer.n, ventas: ayer.v },
+    activos: { recibidos: n('Nuevo'), preparando: n('Confirmado'), listos: n('En reparto') },
+    origen: { whatsapp: org.find((x) => x.o === 'whatsapp')?.n || 0, web: org.find((x) => x.o === 'web')?.n || 0, mesa: org.find((x) => x.o === 'mesa')?.n || 0 },
+    top, agotados: platos.filter((p) => p.agotado).length, abierto: h.abierto, abre: h.abre, mesas: cfg.mesas.length, platos: platos.length,
+  });
+});
+
+// ── Carta del restaurante (categorías, tamaños, adicionales, agotado) ─────────
+api.get('/restaurante/carta', requireAuth, requireStore, async (req, res) => {
+  res.json((await import('./carta.js')).cartaDe(req.user!.storeId!));
+});
+api.post('/restaurante/platos', requireAuth, requireStore, requirePermiso('productos_editar'), async (req, res) => {
+  const r = await (await import('./carta.js')).guardarPlato(req.user!.storeId!, null, req.body || {});
+  if ('error' in r) return res.status(400).json(r);
+  res.json({ plato: r });
+});
+api.put('/restaurante/platos/:id', requireAuth, requireStore, requirePermiso('productos_editar'), async (req, res) => {
+  const r = await (await import('./carta.js')).guardarPlato(req.user!.storeId!, req.params.id, req.body || {});
+  if ('error' in r) return res.status(400).json(r);
+  res.json({ plato: r });
+});
+api.post('/restaurante/platos/:id/agotado', requireAuth, requireStore, async (req, res) => {
+  if (!(await import('./carta.js')).marcarAgotado(req.user!.storeId!, req.params.id, req.body?.agotado === true)) return res.status(404).json({ error: 'Plato no encontrado.' });
+  res.json({ ok: true });
+});
+api.delete('/restaurante/platos/:id', requireAuth, requireStore, requirePermiso('productos_editar'), (req, res) => {
+  const r = db.prepare('DELETE FROM products WHERE id = ? AND store_id = ?').run(req.params.id, req.user!.storeId!);
+  if (!r.changes) return res.status(404).json({ error: 'Plato no encontrado.' });
+  res.json({ ok: true });
+});
+api.put('/restaurante/categorias', requireAuth, requireStore, requirePermiso('productos_editar'), async (req, res) => {
+  res.json({ categorias: (await import('./carta.js')).guardarCategorias(req.user!.storeId!, req.body || {}) });
+});
+
+// ── Restaurante en línea y mesas (misma dirección y dominio de la Tienda en línea) ──
+async function urlCarta(req: ExRequest, sid: string): Promise<string> {
+  const L = await import('./landings.js');
+  if (L.RAIZ_LANDINGS) return `https://${L.dominioActivo(sid)}/`;
+  const { slugTienda } = await import('./tiendaPublica.js');
+  return `${req.protocol}://${req.get('host')}/l/${slugTienda(sid)}/`;
+}
+const qrDe = async (url: string) => (await import('qrcode')).default.toDataURL(url, { margin: 1, width: 640, errorCorrectionLevel: 'M' });
+api.get('/restaurante/en-linea', requireAuth, requireStore, async (req, res) => {
+  const sid = req.user!.storeId!;
+  const L = await import('./landings.js');
+  const url = await urlCarta(req, sid);
+  res.json({ url, qr: await qrDe(url), membresia: L.membresiaTienda(sid), dominio: L.estadoDominio(sid), tienda: L.configTienda(sid), tema: (await import('./restaurante.js')).cfgRestaurante(sid).web.tema });
+});
+api.put('/restaurante/en-linea', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const sid = req.user!.storeId!;
+  const L = await import('./landings.js');
+  const tienda = req.body?.tienda && typeof req.body.tienda === 'object' ? L.guardarConfigTienda(sid, req.body.tienda) : L.configTienda(sid);
+  const r = await import('./restaurante.js');
+  const cfg = req.body?.tema ? r.guardarCfgRestaurante(sid, { web: { tema: req.body.tema === 'oscuro' ? 'oscuro' : 'claro' } }) : r.cfgRestaurante(sid);
+  res.json({ tienda, tema: cfg.web.tema });
+});
+api.get('/restaurante/vista', requireAuth, requireStore, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(await (await import('./carta.js')).paginaCarta(req.user!.storeId!, { vistaPrevia: true, mesa: String(req.query.mesa || '') }));
+});
+async function mesasConQr(req: ExRequest, sid: string) {
+  const base = await urlCarta(req, sid);
+  const cfg = (await import('./restaurante.js')).cfgRestaurante(sid);
+  return Promise.all(cfg.mesas.map(async (m) => { const url = `${base}?mesa=${m.id}`; return { ...m, url, qr: await qrDe(url) }; }));
+}
+api.get('/restaurante/mesas', requireAuth, requireStore, async (req, res) => {
+  res.json({ mesas: await mesasConQr(req, req.user!.storeId!) });
+});
+api.put('/restaurante/mesas', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const sid = req.user!.storeId!;
+  (await import('./restaurante.js')).guardarCfgRestaurante(sid, { mesas: Array.isArray(req.body?.mesas) ? req.body.mesas : [] });
+  res.json({ mesas: await mesasConQr(req, sid) });
 });
 
 api.get('/calidad', requireAuth, requireStore, async (req, res) => {

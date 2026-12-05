@@ -12,7 +12,7 @@
 import { useEffect, useState } from 'react';
 import type { AdminSection, VendedorSection } from '../types';
 
-const VENDEDOR: VendedorSection[] = ['resumen', 'estadisticas', 'productos', 'restaurante', 'asistente', 'whatsapp', 'logistica', 'pedidos', 'leads', 'crm', 'comentarios', 'equipo', 'marketing', 'anuncios', 'dealshop', 'billetera', 'biblioteca', 'integraciones', 'landings'];
+const VENDEDOR: VendedorSection[] = ['resumen', 'estadisticas', 'productos', 'restaurante', 'cocina', 'mesas', 'asistente', 'whatsapp', 'logistica', 'pedidos', 'leads', 'crm', 'comentarios', 'equipo', 'marketing', 'anuncios', 'dealshop', 'billetera', 'biblioteca', 'integraciones', 'landings'];
 const ADMIN: AdminSection[] = ['dealshop', 'contabilidad', 'planes', 'cuentas', 'cupones', 'referidos', 'claude', 'superadmin', 'tiendas', 'plantillas', 'trazabilidad', 'proveedores', 'soporte', 'equipo', 'estudio'];
 // Nombre en la URL distinto al interno (más claro para el usuario).
 const A_URL: Partial<Record<VendedorSection, string>> = { crm: 'inbox', landings: 'tienda-en-linea' };

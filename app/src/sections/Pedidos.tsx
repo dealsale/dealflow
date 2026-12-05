@@ -192,7 +192,7 @@ function Fila({ o, modo, repetido = 0, motivo = '' }: { o: DecoratedOrder; modo:
   const entregaRest = o.restaurante && (
     <div style={{ minWidth: 0, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'flex-start' }}>
       <div style={{ ...celda, color: 'var(--df-text-body)', fontWeight: 600, maxWidth: '100%' }} title={o.nota || ''}>
-        {o.entrega === 'recoger' ? 'Recoge en el local' : o.barrio || o.direccion || 'Domicilio'}{o.pago ? ` · ${o.pago}` : ''}
+        {o.entrega === 'mesa' ? `🍽️ ${o.barrio || 'Mesa'}` : o.entrega === 'recoger' ? 'Recoge en el local' : o.barrio || o.direccion || 'Domicilio'}{o.pago ? ` · ${o.pago}` : ''}
       </div>
       {o.pasoRest && (
         <button

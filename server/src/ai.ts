@@ -581,9 +581,11 @@ async function responderTurno(storeId: string, leadId: string) {
   // Catálogo grande: el detalle completo (variantes, combos, reglas, descripción, guion) solo de los
   // productos de ESTA conversación; el resto, nombre y precio. Antes iba todo el catálogo completo en
   // cada respuesta y en tiendas con muchos productos eso multiplicaba el costo de la IA.
-  let products = lineas.join('\n');
+  // Restaurante: la carta por categorías, con tamaños, adicionales, lo que se quita y lo agotado.
+  const cartaRest = restaurante.esRestaurante(storeId) ? (await import('./carta.js')).cartaParaBot(storeId) : '';
+  let products = cartaRest || lineas.join('\n');
   let catalogoResumido = false;
-  if (products.length > (ia.proveedor === 'claude' ? CATALOGO_MAX_CLAUDE : CATALOGO_MAX)) {
+  if (!cartaRest && products.length > (ia.proveedor === 'claude' ? CATALOGO_MAX_CLAUDE : CATALOGO_MAX)) {
     const relevantes = productosDeLaConversacion(storeId, leadId, productRows);
     products = productRows.map((p, i) => (relevantes.has(String(p.id)) ? lineas[i] : lineaCorta(p))).join('\n');
     catalogoResumido = true;
@@ -664,7 +666,7 @@ ${estiloDirectiva(assistant?.estilo)}
 ${directivaIdioma(storeId)}${personalizacionDirectiva(assistant?.estilo)}`;
   // Restaurante: sus datos (barrios, horario, pagos) y su forma de registrar el pedido (sin departamento ni transportadora).
   const esRest = restaurante.esRestaurante(storeId);
-  const datosRest = esRest ? restaurante.contextoBot(storeId) : '';
+  const datosRest = esRest ? restaurante.contextoBot(storeId, leadId) : '';
   const system = `${cabeza(fraseNombre)}${datosRest}
 
 ${esRest ? restaurante.MECANICA_RESTAURANTE : MECANICA_MARCADORES}`;

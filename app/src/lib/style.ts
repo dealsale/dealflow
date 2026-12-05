@@ -48,13 +48,14 @@ export const ESTADOS_TODOS: EstadoPedido[] = ['Nuevo', 'Confirmado', 'Guía gene
 export const ETIQUETA_RESTAURANTE: Partial<Record<EstadoPedido, string>> = { Nuevo: 'Recibido', Confirmado: 'En preparación', 'En reparto': 'En camino' };
 export const ESTADOS_RESTAURANTE: EstadoPedido[] = ['Nuevo', 'Confirmado', 'En reparto', 'Entregado', 'Cancelado'];
 /** Siguiente paso del pedido de restaurante (el botón de la lista). */
-export function pasoRestaurante(estado: EstadoPedido, recoger: boolean): { label: string; estado: EstadoPedido } | null {
+export function pasoRestaurante(estado: EstadoPedido, entrega: boolean | string): { label: string; estado: EstadoPedido } | null {
+  const tipo = entrega === true ? 'recoger' : String(entrega || 'domicilio');
   if (estado === 'Nuevo') return { label: 'Preparar', estado: 'Confirmado' };
-  if (estado === 'Confirmado') return { label: recoger ? 'Listo para recoger' : 'Enviar', estado: 'En reparto' };
-  if (estado === 'En reparto') return { label: 'Entregado', estado: 'Entregado' };
+  if (estado === 'Confirmado') return { label: tipo === 'mesa' ? 'Listo para servir' : tipo === 'recoger' ? 'Listo para recoger' : 'Enviar', estado: 'En reparto' };
+  if (estado === 'En reparto') return { label: tipo === 'mesa' ? 'Servido' : 'Entregado', estado: 'Entregado' };
   return null;
 }
-export const etiquetaEstado = (estado: string, restaurante: boolean) => (restaurante && ETIQUETA_RESTAURANTE[estado as EstadoPedido]) || estado;
+export const etiquetaEstado = (estado: string, restaurante: boolean, entrega = '') => (restaurante && entrega && entrega !== 'domicilio' && estado === 'En reparto' ? 'Listo' : restaurante && entrega === 'mesa' && estado === 'Entregado' ? 'Servido' : '') || (restaurante && ETIQUETA_RESTAURANTE[estado as EstadoPedido]) || estado;
 
 export function swatch(label: string, fallback: string): string {
   const l = label.toLowerCase();
