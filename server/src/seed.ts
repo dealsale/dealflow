@@ -1,4 +1,4 @@
-import { db, ensurePlanesCanonicos, PLAN_UNICO, j, uid } from './db.js';
+import { db, ensurePlanesCanonicos, asegurarPlanesPorTipo, PLAN_UNICO, j, uid } from './db.js';
 import { hashPassword } from './auth.js';
 
 /**
@@ -124,6 +124,7 @@ export function seed() {
 
   // Plan único de DealFlow — idempotente en cada arranque.
   ensurePlanesCanonicos();
+  asegurarPlanesPorTipo(); // plan de restaurante y cada tienda en un plan de su tipo
 
   // ¿La base ya tenía tiendas ANTES de crear la cuenta Sky? (para decidir la demo)
   const hasStores = (db.prepare('SELECT COUNT(*) AS n FROM stores').get() as { n: number }).n > 0;

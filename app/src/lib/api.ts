@@ -131,6 +131,7 @@ export interface AdminStore {
   creditos?: number;
   temaPremium?: boolean;
   oculta?: boolean;
+  tipo?: 'ecommerce' | 'restaurante';
   diasRestantes?: number | null;
   inicialPagado?: boolean;
 }
@@ -144,8 +145,9 @@ export interface AdminPlan {
   orden?: number;
   features: string[];
   cuentas: number;
+  tipo?: 'ecommerce' | 'restaurante'; // para qué negocio es el plan
 }
-export interface PlanEditable { nombre?: string; precio?: number; mensual?: number; incluyeTienda?: boolean; visible?: boolean; orden?: number; features?: string[] }
+export interface PlanEditable { nombre?: string; precio?: number; mensual?: number; incluyeTienda?: boolean; visible?: boolean; orden?: number; features?: string[]; tipo?: 'ecommerce' | 'restaurante' }
 
 export interface ApiMensaje {
   id?: string;
@@ -1243,7 +1245,7 @@ export interface LandingDatos {
 }
 export interface LandingResumen { id: string; slug: string; nombre: string; productId: string; estado: string; desbloqueada: boolean; modo: string; vistas: number; pedidos: number; url: string; publicadaAt: string | null; updatedAt: string; modoCodigo?: boolean; plantillaId?: string }
 export interface Landing extends LandingResumen { datos: LandingDatos }
-export interface MembresiaTienda { activa: boolean; cortesia: boolean; vence: string; diasRestantes: number; enGracia: boolean; precio: number }
+export interface MembresiaTienda { activa: boolean; cortesia: boolean; vence: string; diasRestantes: number; enGracia: boolean; precio: number; incluidaEnPlan?: boolean }
 export interface TiendaConfig { nombre: string; logo: string; favicon: string; banner: string; titulo: string; descripcion: string; anuncios: string[]; colorPrincipal: string; colorBoton: string; colorAcento: string; whatsapp: string; pixelMeta: string; seoTitulo: string; seoDescripcion: string; seoImagen: string }
 export interface RegistroDns { tipo: string; nombre: string; valor: string; para: string; obligatorio?: boolean }
 export interface DiagDominio { dns: 'ok' | 'pendiente' | 'error'; dnsDetalle: string; ssl: 'ok' | 'pendiente' | 'desconocido'; sslDetalle: string; extra: RegistroDns[]; revisado: string }

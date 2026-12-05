@@ -9,6 +9,9 @@ import { apiSeguridad, type PuntoSeguridad, type AccesoEquipo, apiAdminCorreo, a
 import { apiCifrado, apiPapelera, apiPapeleraRestaurar, apiRespaldoEliminar, apiPapeleraEliminar, type EspacioDisco, apiRespaldoAhora, type TiendaPapelera, type Respaldo } from '../../lib/api';
 import { apiAjustarMensualidad, apiPlanAjustes, type AjustePlan, apiRecordarVencimiento } from '../../lib/api';
 
+/** Planes de un tipo de negocio (la tienda online y el restaurante tienen planes distintos). */
+const planesDe = (df: DealFlowState, tipo: string) => df.plans.filter((p) => ((p as { tipo?: string }).tipo || 'ecommerce') === (tipo === 'restaurante' ? 'restaurante' : 'ecommerce')).map((p) => p.nombre);
+
 const labelStyle: React.CSSProperties = { color: 'var(--df-text-muted)', fontSize: 12, fontWeight: 600, marginBottom: 5 };
 const inputStyle: React.CSSProperties = { width: '100%', boxSizing: 'border-box', border: '1px solid var(--df-border)', borderRadius: 8, padding: '10px 12px', fontFamily: 'inherit', fontSize: 13 };
 const linkBtn = (color: string): React.CSSProperties => ({ background: 'transparent', border: 'none', color, fontFamily: 'inherit', fontWeight: 600, fontSize: 12.5, cursor: 'pointer', padding: '4px 6px' });
@@ -60,12 +63,12 @@ export function Cuentas({ df }: { df: DealFlowState }) {
             </div>
             <div>
               <div style={labelStyle}>Plan</div>
-              <Dropdown value={df.accForm.plan} onChange={(v) => df.setAccForm({ plan: v })} options={df.planNames.map((p) => ({ value: p, label: p }))} />
+              <Dropdown value={planesDe(df, df.accForm.tipo).includes(df.accForm.plan) ? df.accForm.plan : planesDe(df, df.accForm.tipo)[0] || ''} onChange={(v) => df.setAccForm({ plan: v })} options={planesDe(df, df.accForm.tipo).map((p) => ({ value: p, label: p }))} />
             </div>
           </div>
           <div style={{ marginBottom: 14 }}>
             <div style={labelStyle}>Tipo de negocio (no se puede cambiar después)</div>
-            <Dropdown value={df.accForm.tipo} onChange={(v) => df.setAccForm({ tipo: v })} options={[{ value: 'ecommerce', label: 'Tienda online' }, { value: 'restaurante', label: 'Restaurante' }]} />
+            <Dropdown value={df.accForm.tipo} onChange={(v) => df.setAccForm({ tipo: v, plan: planesDe(df, v)[0] || '' })} options={[{ value: 'ecommerce', label: 'Tienda online' }, { value: 'restaurante', label: 'Restaurante' }]} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <button onClick={df.crearCuenta} disabled={df.accSaving} className="df-btn-primary" style={{ background: 'var(--df-brand)', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontFamily: 'inherit', fontWeight: 600, fontSize: 14, cursor: 'pointer', opacity: df.accSaving ? 0.7 : 1 }}>
@@ -271,7 +274,7 @@ function EditarTiendaInline({ df, a, creditosDelta, setCreditosDelta, ajusteMsg,
       <div className="df-collapse" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
         <div>
           <div style={labelStyle}>Plan</div>
-          <Dropdown value={df.editStoreForm.plan} onChange={(v) => df.setEditStoreForm({ plan: v })} options={df.planNames.map((p) => ({ value: p, label: p }))} />
+          <Dropdown value={df.editStoreForm.plan} onChange={(v) => df.setEditStoreForm({ plan: v })} options={planesDe(df, String((a as { tipo?: string }).tipo || 'ecommerce')).map((p) => ({ value: p, label: p }))} />
         </div>
         <div>
           <div style={labelStyle}>Nueva contraseña (opcional)</div>

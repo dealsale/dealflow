@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { db, uid } from './db.js';
+import { db, uid, tipoPlanDe, tipoDePlan, tipoDeTienda } from './db.js';
 import { PAQUETES, abonar } from './creditos.js';
 import { getLibraryProduct, importarLibraryEnTienda } from './biblioteca.js';
 import { getLibraryLanding, importarLandingEnTienda } from './bibliotecaLandings.js';
@@ -94,6 +94,8 @@ export interface PlanInfo {
   features: string[];
   /** El plan incluye la Tienda en línea (no se paga aparte). */
   incluyeTienda: boolean;
+  /** Para qué negocio es: tienda online o restaurante. */
+  tipo: 'ecommerce' | 'restaurante';
 }
 
 export interface EstadoSuscripcion {
@@ -115,14 +117,15 @@ function planInfo(nombrePlan: string): { precio: number; mensual: number; incluy
   return { precio: p?.precio || 0, mensual: p?.mensual || 0, incluyeTienda: !!p?.incluye_tienda };
 }
 
-export function listarPlanes(): PlanInfo[] {
+/** Planes visibles; con `tipo`, solo los de ese negocio (cada tienda ve los suyos). */
+export function listarPlanes(tipo?: 'ecommerce' | 'restaurante'): PlanInfo[] {
   // Solo los planes visibles (los ocultos siguen sirviendo a las tiendas que ya los tienen).
-  const rows = db.prepare('SELECT nombre, precio, mensual, features, incluye_tienda FROM plans WHERE COALESCE(visible,1) = 1 ORDER BY orden, mensual, precio').all() as { nombre: string; precio: number; mensual: number; features: string; incluye_tienda: number }[];
+  const rows = db.prepare("SELECT nombre, precio, mensual, features, incluye_tienda, COALESCE(tipo,'ecommerce') tipo FROM plans WHERE COALESCE(visible,1) = 1 ORDER BY orden, mensual, precio").all() as { nombre: string; precio: number; mensual: number; features: string; incluye_tienda: number; tipo: string }[];
   return rows.map((r) => {
     let features: string[] = [];
     try { features = JSON.parse(r.features); } catch { features = []; }
-    return { nombre: r.nombre, precio: r.precio, mensual: r.mensual, features, incluyeTienda: !!r.incluye_tienda };
-  });
+    return { nombre: r.nombre, precio: r.precio, mensual: r.mensual, features, incluyeTienda: !!r.incluye_tienda, tipo: tipoPlanDe(r.tipo) };
+  }).filter((p) => !tipo || p.tipo === tipo);
 }
 
 /** Estado actual de la suscripción de una tienda (recalcula "vencida" por fecha). */
@@ -216,6 +219,7 @@ export function crearCheckout(
     plan = (planElegido || '').trim();
     const info = plan ? planInfo(plan) : null;
     if (!plan || !info || info.precio <= 0) return { error: 'Elige un plan válido para activar tu cuenta.' };
+    if (tipoDePlan(plan) !== tipoDeTienda(storeId)) return { error: tipoDeTienda(storeId) === 'restaurante' ? 'Ese plan es para tiendas online. Elige el plan de restaurante.' : 'Ese plan es para restaurantes. Elige un plan de tienda online.' };
     tipo = 'inicial';
     base = info.precio;
   } else {

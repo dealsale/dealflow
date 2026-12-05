@@ -278,6 +278,56 @@ export function ensurePlanesCanonicos(): void {
   const primero = (db.prepare('SELECT nombre FROM plans ORDER BY orden, precio LIMIT 1').get() as { nombre: string } | undefined)?.nombre;
   if (primero) db.prepare('UPDATE stores SET plan = ? WHERE plan NOT IN (SELECT nombre FROM plans)').run(primero);
 }
+
+// ── Planes por tipo de negocio ─────────────────────────────────────────
+// Cada plan es para tiendas online o para restaurantes. El restaurante tiene su propio plan
+// (decisión del dueño, 2026-12-05): la misma instalación, mensualidad de $300.000 y la carta en
+// línea con QR incluida (no se paga aparte).
+addColumn('plans', "tipo TEXT NOT NULL DEFAULT 'ecommerce'");
+export const PLAN_RESTAURANTE = 'DealFlow Restaurante';
+export const PLAN_RESTAURANTE_MENSUAL = 300000;
+const FEATURES_RESTAURANTE = [
+  'Asistente IA que toma pedidos a domicilio por WhatsApp, Instagram y Messenger',
+  'Carta en línea con carrito, dirección gratis o dominio propio',
+  'QR para cada mesa y QR de la carta',
+  'Pantalla de cocina y pedidos en tiempo real',
+  'Barrios con valor de domicilio, horario y medios de pago',
+  '30 días de soporte incluido',
+];
+export type TipoPlan = 'ecommerce' | 'restaurante';
+export const tipoPlanDe = (tipoNegocio: unknown): TipoPlan => (String(tipoNegocio || '') === 'restaurante' ? 'restaurante' : 'ecommerce');
+/** Tipo de negocio de una tienda (tienda online o restaurante). */
+export function tipoDeTienda(storeId: string): TipoPlan {
+  try { return tipoPlanDe((db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(storeId) as { tipo_negocio?: string } | undefined)?.tipo_negocio); } catch { return 'ecommerce'; }
+}
+/** Tipo de un plan por su nombre ('' si no existe). */
+export function tipoDePlan(nombre: string): TipoPlan | '' {
+  const p = db.prepare('SELECT tipo FROM plans WHERE nombre = ?').get(nombre) as { tipo: string } | undefined;
+  return p ? tipoPlanDe(p.tipo) : '';
+}
+/** El plan que le toca por defecto a un tipo de negocio (el primero visible de ese tipo). */
+export function planPorTipo(tipo: TipoPlan): string {
+  return (db.prepare("SELECT nombre FROM plans WHERE COALESCE(tipo,'ecommerce') = ? ORDER BY COALESCE(visible,1) DESC, orden, precio LIMIT 1").get(tipo) as { nombre: string } | undefined)?.nombre || '';
+}
+/** Crea el plan de restaurante si no existe y deja a cada tienda en un plan de su tipo. */
+export function asegurarPlanesPorTipo(): void {
+  try { db.exec("ALTER TABLE stores ADD COLUMN tipo_negocio TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
+  if (!db.prepare("SELECT 1 FROM plans WHERE tipo = 'restaurante'").get()) {
+    const base = db.prepare("SELECT precio FROM plans WHERE nombre = ?").get(PLAN_UNICO) as { precio: number } | undefined;
+    const orden = (db.prepare('SELECT COALESCE(MAX(orden),0)+1 n FROM plans').get() as { n: number }).n;
+    const nombre = db.prepare('SELECT 1 FROM plans WHERE nombre = ?').get(PLAN_RESTAURANTE) ? `${PLAN_RESTAURANTE} (nuevo)` : PLAN_RESTAURANTE;
+    db.prepare("INSERT INTO plans (id, nombre, precio, mensual, incluye_tienda, visible, orden, features, tipo) VALUES (?,?,?,?,1,1,?,?,'restaurante')")
+      .run(crypto.randomUUID(), nombre, base?.precio || PLAN_INSTALACION, PLAN_RESTAURANTE_MENSUAL, orden, JSON.stringify(FEATURES_RESTAURANTE));
+  }
+  // Los restaurantes que ya existían pasan al plan de restaurante (y una tienda online nunca queda
+  // en un plan de restaurante). Pagan la mensualidad nueva desde su próxima renovación.
+  for (const t of ['restaurante', 'ecommerce'] as const) {
+    const plan = planPorTipo(t);
+    if (!plan) continue;
+    db.prepare(`UPDATE stores SET plan = ? WHERE (CASE WHEN tipo_negocio = 'restaurante' THEN 'restaurante' ELSE 'ecommerce' END) = ?
+      AND plan NOT IN (SELECT nombre FROM plans WHERE COALESCE(tipo,'ecommerce') = ?)`).run(plan, t, t);
+  }
+}
 if (nuevaColInicial) {
   const hayTiendas = (db.prepare('SELECT COUNT(*) AS n FROM stores').get() as { n: number }).n > 0;
   if (hayTiendas) {

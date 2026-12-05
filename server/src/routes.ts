@@ -12,7 +12,7 @@ import { ESTADOS_PEDIDO } from './estadosPedido.js';
 import { novedadesPorPedido } from './novedades.js';
 import { versionesDe, versionPedida } from './versiones.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { db, j, pj, uid, registrarLog, PLAN_UNICO, siguienteNumeroPedido } from './db.js';
+import { db, j, pj, uid, registrarLog, PLAN_UNICO, siguienteNumeroPedido, tipoPlanDe, tipoDePlan, tipoDeTienda, planPorTipo } from './db.js';
 import { urlTienda } from './tiendaPublica.js';
 import * as sa from './shopifyApp.js';
 import { proteger } from './protegerRutas.js';
@@ -145,7 +145,7 @@ api.post('/auth/registro', (req, res) => {
     crear();
     // Tipo de negocio elegido al registrarse: trae su plantilla del asistente y su menú del panel.
     const tipo = ['ecommerce', 'restaurante'].includes(String(req.body?.tipo)) ? String(req.body.tipo) : 'ecommerce';
-    db.prepare('UPDATE stores SET tipo_negocio = ? WHERE id = ?').run(tipo, storeId);
+    db.prepare('UPDATE stores SET tipo_negocio = ?, plan = ? WHERE id = ?').run(tipo, planPorTipo(tipoPlanDe(tipo)), storeId);
     void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId, tipo)).catch(() => {});
     // Llegó por el link de referidos de una cuenta: queda en su red.
     if (req.body?.ref) { try { vincularPorLink(storeId, String(req.body.ref)); } catch (e) { console.error('[referidos] registro', e); } }
@@ -4413,10 +4413,10 @@ api.get('/admin/overview', requireAuth, requireAdmin, (req, res) => {
   const stores = (db.prepare(`SELECT * FROM stores ${filtro} ORDER BY created_at`).all() as Record<string, unknown>[]).map((s) => {
     const ventas = { total: ventasDelMes(String(s.id)) };
     const diasRestantes = s.plan_vence ? Math.round((Date.parse(String(s.plan_vence).slice(0, 10) + 'T12:00:00Z') - Date.parse(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10) + 'T12:00:00Z')) / 864e5) : null;
-    return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas: ventas.total, activa: !!s.activa, planEstado: s.plan_estado || 'prueba', planVence: s.plan_vence || null, diasRestantes, inicialPagado: !!s.inicial_pagado, creditos: s.creditos || 0, temaPremium: !!s.tema_premium, oculta: !!s.oculta };
+    return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas: ventas.total, activa: !!s.activa, planEstado: s.plan_estado || 'prueba', planVence: s.plan_vence || null, diasRestantes, inicialPagado: !!s.inicial_pagado, creditos: s.creditos || 0, temaPremium: !!s.tema_premium, oculta: !!s.oculta, tipo: tipoPlanDe(s.tipo_negocio) };
   });
   const plans = (db.prepare('SELECT * FROM plans').all() as Record<string, unknown>[]).map((p) => ({
-    id: p.id, nombre: p.nombre, precio: p.precio, mensual: Number(p.mensual) || 0, incluyeTienda: !!p.incluye_tienda, visible: p.visible == null ? true : !!p.visible, orden: Number(p.orden) || 0, features: pj(p.features as string, []),
+    id: p.id, nombre: p.nombre, precio: p.precio, mensual: Number(p.mensual) || 0, incluyeTienda: !!p.incluye_tienda, visible: p.visible == null ? true : !!p.visible, orden: Number(p.orden) || 0, features: pj(p.features as string, []), tipo: tipoPlanDe(p.tipo),
     cuentas: (db.prepare('SELECT COUNT(*) AS n FROM stores WHERE plan = ? AND COALESCE(oculta,0) = 0').get(p.nombre) as { n: number }).n,
   }));
   res.json({ stores, plans });
@@ -4424,14 +4424,15 @@ api.get('/admin/overview', requireAuth, requireAdmin, (req, res) => {
 
 api.post('/admin/plans', requireAuth, requireAdmin, (req, res) => {
   const { nombre, precio, mensual, incluyeTienda, visible, features } = req.body || {};
+  const tipo = tipoPlanDe(req.body?.tipo);
   const inst = Math.max(0, Math.round(Number(precio) || 0)), mes = Math.max(0, Math.round(Number(mensual) || 0));
   if (!String(nombre || '').trim() || (!inst && !mes)) return res.status(400).json({ error: 'Falta el nombre o los valores (instalación y/o mensualidad).' });
   if (db.prepare('SELECT 1 FROM plans WHERE nombre = ?').get(String(nombre).trim())) return res.status(409).json({ error: 'Ya existe un plan con ese nombre.' });
   const id = uid();
   const orden = (db.prepare('SELECT COALESCE(MAX(orden),0)+1 n FROM plans').get() as { n: number }).n;
-  db.prepare('INSERT INTO plans (id, nombre, precio, mensual, incluye_tienda, visible, orden, features) VALUES (?,?,?,?,?,?,?,?)')
-    .run(id, String(nombre).trim(), inst, mes, incluyeTienda ? 1 : 0, visible === false ? 0 : 1, orden, j(Array.isArray(features) ? features : []));
-  registrarAccionEquipo(req.user!.email, `Creó el plan ${String(nombre).trim()} (instalación ${inst}, mensualidad ${mes}${incluyeTienda ? ', con Tienda en línea' : ''})`);
+  db.prepare('INSERT INTO plans (id, nombre, precio, mensual, incluye_tienda, visible, orden, features, tipo) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(id, String(nombre).trim(), inst, mes, incluyeTienda ? 1 : 0, visible === false ? 0 : 1, orden, j(Array.isArray(features) ? features : []), tipo);
+  registrarAccionEquipo(req.user!.email, `Creó el plan ${String(nombre).trim()} para ${tipo === 'restaurante' ? 'restaurantes' : 'tiendas online'} (instalación ${inst}, mensualidad ${mes}${incluyeTienda ? ', con Tienda en línea' : ''})`);
   res.json({ id });
 });
 
@@ -4459,7 +4460,11 @@ api.patch('/admin/stores/:id', requireAuth, requireAdmin, (req, res) => {
       if (dueno) db.prepare('UPDATE users SET email = ? WHERE id = ?').run(nuevo, dueno.id);
     }
   }
-  if (typeof plan === 'string' && plan.trim()) db.prepare('UPDATE stores SET plan = ? WHERE id = ?').run(plan.trim(), s.id);
+  if (typeof plan === 'string' && plan.trim()) {
+    const tp = tipoDePlan(plan.trim());
+    if (tp && tp !== tipoDeTienda(s.id)) return res.status(400).json({ error: tp === 'restaurante' ? 'Ese plan es para restaurantes y esta cuenta es una tienda online.' : 'Ese plan es para tiendas online y esta cuenta es un restaurante.' });
+    db.prepare('UPDATE stores SET plan = ? WHERE id = ?').run(plan.trim(), s.id);
+  }
   if (typeof password === 'string' && password) {
     { const e = claveInvalida(password, false); if (e) return res.status(400).json({ error: e }); }
     if (dueno) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), dueno.id);
@@ -4916,13 +4921,18 @@ api.delete('/admin/plans/:id', requireAuth, requireAdmin, (req, res) => {
   if (!p) return res.status(404).json({ error: 'Plan no encontrado.' });
   const enUso = (db.prepare('SELECT COUNT(*) n FROM stores WHERE plan = ?').get(p.nombre) as { n: number }).n;
   if (enUso > 0) return res.status(409).json({ error: `No puedes borrar "${p.nombre}": ${enUso} tienda(s) lo usan. Cámbialas de plan primero.` });
+  const tp = tipoDePlan(p.nombre) || 'ecommerce';
+  const otros = (db.prepare("SELECT COUNT(*) n FROM plans WHERE COALESCE(tipo,'ecommerce') = ? AND id != ?").get(tp, p.id) as { n: number }).n;
+  if (!otros) return res.status(409).json({ error: `Es el único plan para ${tp === 'restaurante' ? 'restaurantes' : 'tiendas online'}: crea otro antes de borrarlo.` });
   db.prepare('DELETE FROM plans WHERE id = ?').run(p.id);
   res.json({ ok: true });
 });
 
 api.post('/admin/stores', requireAuth, requireAdmin, (req, res) => {
-  const { nombre, correo, plan = PLAN_UNICO, password } = req.body || {};
+  const { nombre, correo, password } = req.body || {};
   const tipo = String(req.body?.tipo) === 'restaurante' ? 'restaurante' : 'ecommerce';
+  // El plan tiene que ser de su tipo de negocio; si no, el que le toca por defecto.
+  const plan = typeof req.body?.plan === 'string' && tipoDePlan(req.body.plan) === tipo ? req.body.plan : (planPorTipo(tipo) || PLAN_UNICO);
   if (!nombre?.trim() || !correo?.trim() || !password) return res.status(400).json({ error: 'Faltan el nombre de la tienda, el correo o la contraseña.' });
   const email = String(correo).toLowerCase().trim();
   if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) return res.status(409).json({ error: 'Ya existe una cuenta con ese correo.' });
@@ -5040,9 +5050,10 @@ api.put('/integraciones-ia/predeterminada', requireAuth, requireStore, requireOw
 });
 
 // ── Suscripción (pago de las tiendas a DealFlow por Wompi) ────────────
-api.get('/planes', requireAuth, async (_req, res) => {
+api.get('/planes', requireAuth, async (req, res) => {
   const { listarPlanes } = await import('./suscripcion.js');
-  res.json({ planes: listarPlanes() });
+  // Cada tienda ve solo los planes de su tipo de negocio (el restaurante, el suyo).
+  res.json({ planes: listarPlanes(req.user!.storeId ? tipoDeTienda(req.user!.storeId) : undefined) });
 });
 
 api.get('/suscripcion', requireAuth, requireStore, async (req, res) => {

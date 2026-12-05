@@ -7,9 +7,10 @@ const soloNum = (v: string) => v.replace(/\D/g, '');
 const inp: React.CSSProperties = { width: '100%', boxSizing: 'border-box', border: '1px solid var(--df-border)', borderRadius: 8, padding: '9px 11px', fontFamily: 'inherit', fontSize: 13 };
 const lbl: React.CSSProperties = { color: 'var(--df-text-muted)', fontSize: 12, fontWeight: 600, marginBottom: 5 };
 
-interface Form { nombre: string; precio: string; mensual: string; incluyeTienda: boolean; visible: boolean; features: string }
-const VACIO: Form = { nombre: '', precio: '', mensual: '', incluyeTienda: false, visible: true, features: '' };
-const aForm = (p: AdminPlan): Form => ({ nombre: p.nombre, precio: String(p.precio || 0), mensual: String(p.mensual || 0), incluyeTienda: !!p.incluyeTienda, visible: p.visible !== false, features: p.features.join(', ') });
+interface Form { nombre: string; precio: string; mensual: string; incluyeTienda: boolean; visible: boolean; features: string; tipo: 'ecommerce' | 'restaurante' }
+const VACIO: Form = { nombre: '', precio: '', mensual: '', incluyeTienda: false, visible: true, features: '', tipo: 'ecommerce' };
+const aForm = (p: AdminPlan): Form => ({ nombre: p.nombre, precio: String(p.precio || 0), mensual: String(p.mensual || 0), incluyeTienda: !!p.incluyeTienda, visible: p.visible !== false, features: p.features.join(', '), tipo: p.tipo || 'ecommerce' });
+const TIPO_TXT = { ecommerce: '🛍️ Tienda online', restaurante: '🍽️ Restaurante' } as const;
 
 /**
  * Planes de DealFlow. Cada plan cobra dos cosas: la INSTALACIÓN (una sola vez, incluye los
@@ -29,7 +30,7 @@ export function Planes({ df }: { df: DealFlowState }) {
 
   const datos = (f: Form) => ({
     nombre: f.nombre.trim(), precio: Number(f.precio) || 0, mensual: Number(f.mensual) || 0,
-    incluyeTienda: f.incluyeTienda, visible: f.visible, features: f.features.split(',').map((x) => x.trim()).filter(Boolean),
+    incluyeTienda: f.incluyeTienda, visible: f.visible, features: f.features.split(',').map((x) => x.trim()).filter(Boolean), tipo: f.tipo,
   });
   const guardar = async () => {
     const r = await apiUpdatePlan(editando, datos(form));
@@ -51,14 +52,24 @@ export function Planes({ df }: { df: DealFlowState }) {
     setMsg(r.error || '✓ Plan eliminado.'); if (!r.error) void cargar();
   };
 
-  const campos = (f: Form, set: (f: Form) => void) => (
+  const campos = (f: Form, set: (f: Form) => void, nuevoPlan = false) => (
     <>
+      <div style={{ marginBottom: 8 }}>
+        <div style={lbl}>Para</div>
+        {nuevoPlan ? (
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(['ecommerce', 'restaurante'] as const).map((t) => (
+              <button key={t} type="button" onClick={() => set({ ...f, tipo: t })} style={{ flex: 1, borderRadius: 8, padding: '8px 6px', fontFamily: 'inherit', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', background: f.tipo === t ? 'var(--df-brand-subtle)' : 'var(--df-surface)', color: 'var(--df-text-strong)', border: f.tipo === t ? '2px solid var(--df-brand)' : '1px solid var(--df-border)' }}>{TIPO_TXT[t]}</button>
+            ))}
+          </div>
+        ) : <div style={{ fontSize: 13, fontWeight: 700 }}>{TIPO_TXT[f.tipo]} <span style={{ fontWeight: 500, color: 'var(--df-text-faint)', fontSize: 12 }}>(no se cambia después)</span></div>}
+      </div>
       <div style={{ marginBottom: 8 }}><div style={lbl}>Nombre del plan</div><input className="df-input" value={f.nombre} onChange={(e) => set({ ...f, nombre: e.target.value })} placeholder="Ej: Bot + Tienda" style={inp} /></div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
         <div><div style={lbl}>Instalación (una vez)</div><input className="df-input" inputMode="numeric" value={f.precio ? Number(f.precio).toLocaleString('es-CO') : ''} onChange={(e) => set({ ...f, precio: soloNum(e.target.value) })} placeholder="0" style={{ ...inp, fontFamily: "'JetBrains Mono',monospace" }} /></div>
         <div><div style={lbl}>Mensualidad</div><input className="df-input" inputMode="numeric" value={f.mensual ? Number(f.mensual).toLocaleString('es-CO') : ''} onChange={(e) => set({ ...f, mensual: soloNum(e.target.value) })} placeholder="0" style={{ ...inp, fontFamily: "'JetBrains Mono',monospace" }} /></div>
       </div>
-      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, margin: '4px 0 6px', cursor: 'pointer' }}><input type="checkbox" checked={f.incluyeTienda} onChange={(e) => set({ ...f, incluyeTienda: e.target.checked })} /> Incluye la Tienda en línea (no la pagan aparte)</label>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, margin: '4px 0 6px', cursor: 'pointer' }}><input type="checkbox" checked={f.incluyeTienda} onChange={(e) => set({ ...f, incluyeTienda: e.target.checked })} /> Incluye la {f.tipo === 'restaurante' ? 'carta en línea y los QR' : 'Tienda en línea'} (no la pagan aparte)</label>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 8, cursor: 'pointer' }}><input type="checkbox" checked={f.visible} onChange={(e) => set({ ...f, visible: e.target.checked })} /> Mostrarlo a las tiendas nuevas</label>
       <div style={lbl}>Qué incluye (separado por comas)</div>
       <textarea className="df-input" value={f.features} onChange={(e) => set({ ...f, features: e.target.value })} rows={3} placeholder="Ej: Bot de WhatsApp 24/7, Integración con Dropi, Soporte" style={{ ...inp, resize: 'vertical', marginBottom: 10 }} />
@@ -72,7 +83,7 @@ export function Planes({ df }: { df: DealFlowState }) {
     <section data-screen-label="Admin Planes">
       <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 4px' }}>Planes</h1>
       <p style={{ color: 'var(--df-text-muted)', fontSize: 14, margin: '0 0 18px', lineHeight: 1.5 }}>
-        Lo que pagan las tiendas: la <b>instalación</b> (una sola vez, incluye los primeros 30 días) y la <b>mensualidad</b>. Puedes armar varios planes, por ejemplo uno solo con el bot y otro con el bot y la Tienda en línea.
+        Lo que pagan las tiendas: la <b>instalación</b> (una sola vez, incluye los primeros 30 días) y la <b>mensualidad</b>. Cada plan es para <b>tiendas online</b> o para <b>restaurantes</b>: cada negocio solo ve los planes de su tipo.
       </p>
       {msg && <div style={{ background: msg.startsWith('✓') ? 'var(--df-brand-subtle)' : 'var(--df-danger-subtle)', border: '1px solid ' + (msg.startsWith('✓') ? 'var(--df-brand-border, var(--df-border))' : 'var(--df-danger-border)'), color: msg.startsWith('✓') ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)', borderRadius: 10, padding: '10px 14px', fontSize: 13, marginBottom: 14 }}>{msg}</div>}
 
@@ -94,6 +105,7 @@ export function Planes({ df }: { df: DealFlowState }) {
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                       <span style={{ fontWeight: 700, fontSize: 15 }}>{pl.nombre}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, borderRadius: 6, padding: '2px 7px', color: pl.tipo === 'restaurante' ? '#9A3412' : 'var(--df-info)', background: pl.tipo === 'restaurante' ? '#FFEDD5' : 'var(--df-info-subtle)' }}>{TIPO_TXT[pl.tipo || 'ecommerce']}</span>
                       {pl.incluyeTienda && <span style={{ fontSize: 11, fontWeight: 700, borderRadius: 6, padding: '2px 7px', color: 'var(--df-brand-dark)', background: 'var(--df-brand-subtle)' }}>+ Tienda en línea</span>}
                       {pl.visible === false && <span style={{ fontSize: 11, fontWeight: 700, borderRadius: 6, padding: '2px 7px', color: 'var(--df-text-muted)', background: 'var(--df-bg)' }}>Oculto</span>}
                     </div>
@@ -117,7 +129,7 @@ export function Planes({ df }: { df: DealFlowState }) {
 
       <div style={{ background: 'var(--df-surface)', border: '1px solid var(--df-border)', borderRadius: 12, padding: 20, maxWidth: 520 }}>
         <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12 }}>Crear plan</div>
-        {campos(nuevo, setNuevo)}
+        {campos(nuevo, setNuevo, true)}
         <button onClick={() => void crear()} className="df-btn-primary" style={{ ...btn, padding: '10px 18px', fontSize: 14 }}>Crear plan</button>
       </div>
       <PreciosServicios />

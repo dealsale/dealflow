@@ -301,6 +301,7 @@ export interface Account {
   creditos?: number;
   temaPremium?: boolean;
   oculta?: boolean;
+  tipo?: string; // tipo de negocio: ecommerce | restaurante
   diasRestantes?: number | null; // días que le quedan a la mensualidad (negativo = vencida)
   inicialPagado?: boolean;
 }

@@ -910,6 +910,23 @@ export function MembresiaCard({ m, restaurante = false }: { m: MembresiaTienda; 
   };
   const fecha = (f: string) => new Date(f + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
   if (m.cortesia) return null;
+  // Va incluida en el plan (ej. el plan de restaurante): no se paga aparte.
+  if (m.activa && m.incluidaEnPlan) {
+    return (
+      <div style={{ ...card, padding: '11px 14px', marginBottom: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Icono nombre="ok" tam={18} color="var(--df-success)" />
+        <div style={{ fontSize: 13.5, flex: 1, minWidth: 220 }}>{restaurante ? 'Tu Restaurante en línea y tus QR' : 'Tu Tienda en línea'} <b>vienen incluidos en tu plan</b>. Se renuevan con tu mensualidad (próximo pago: {fecha(m.vence)}).</div>
+      </div>
+    );
+  }
+  if (restaurante && !m.activa) {
+    return (
+      <div style={{ ...card, padding: '14px 16px', marginBottom: 14, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', borderColor: 'var(--df-warning-border)', background: 'var(--df-warning-subtle)' }}>
+        <Icono nombre="pendiente" tam={20} color="var(--df-warning)" />
+        <div style={{ fontSize: 13.5, flex: 1, minWidth: 220 }}><b>Tu Restaurante en línea viene incluido en tu plan.</b> Se activa solo cuando tu plan está al día. Puedes armar tu carta desde ya.</div>
+      </div>
+    );
+  }
   if (m.activa) {
     const pronto = m.diasRestantes <= 5;
     return (
