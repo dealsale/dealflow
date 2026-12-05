@@ -123,7 +123,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {item('resumen', <IconResumen />, 'Resumen')}
           {item('estadisticas', <IconEstadisticas />, 'Estadísticas')}
-          {item('productos', <IconProductos />, 'Productos')}
+          {item('productos', <IconProductos />, df.esRestaurante ? 'Carta' : 'Productos')}
           {item('landings', <IconLandings />, 'Tienda en línea')}
           {item('asistente', <IconAsistente />, 'Asistente')}
           {item(

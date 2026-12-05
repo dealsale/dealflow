@@ -24,7 +24,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS proactivos_tipo (
   PRIMARY KEY (store_id, fecha, tipo)
 )`);
 // Última calidad que reportó Meta para el número (GREEN | YELLOW | RED) y cuándo se leyó.
-for (const col of ["calidad_meta TEXT NOT NULL DEFAULT ''", 'calidad_at TEXT']) { try { db.exec(`ALTER TABLE whatsapp ADD COLUMN ${col}`); } catch { /* ya existe */ } }
+for (const col of ["calidad_meta TEXT NOT NULL DEFAULT ''", 'calidad_at TEXT', "limite_spam_hasta TEXT NOT NULL DEFAULT ''"]) { try { db.exec(`ALTER TABLE whatsapp ADD COLUMN ${col}`); } catch { /* ya existe */ } }
 
 export const TOPE_DIARIO = 2;
 
@@ -69,12 +69,33 @@ export function guardarCalidadMeta(storeId: string, calidad: string): void {
   else registrarLog(storeId, 'info', 'calidad', `La calidad del número volvió a alta.${freno ? ' Los recordatorios, el seguimiento de pedidos y el remarketing vuelven a salir.' : ''}`);
 }
 
+/**
+ * Freno por spam (código 131048): Meta deja de entregar los mensajes que la tienda inicia porque
+ * varios clientes los marcaron como spam. Insistir alarga el castigo, así que DealFlow pausa
+ * TODO lo que inicia la tienda (confirmaciones, avisos, recordatorios, remarketing) por unas horas
+ * y lo retoma solo. Las respuestas a clientes que escriben siguen saliendo.
+ */
+const HORAS_FRENO_SPAM = 6;
+export function frenoSpamHasta(storeId: string): string {
+  const r = db.prepare("SELECT limite_spam_hasta h FROM whatsapp WHERE store_id = ? AND COALESCE(limite_spam_hasta,'') > datetime('now')").get(storeId) as { h: string } | undefined;
+  return r?.h || '';
+}
+export const frenoSpam = (storeId: string): boolean => !!frenoSpamHasta(storeId);
+/** Activa (o alarga) el freno por spam. Devuelve true si estaba apagado (para avisar una sola vez). */
+export function activarFrenoSpam(storeId: string): boolean {
+  const antes = frenoSpam(storeId);
+  db.prepare(`UPDATE whatsapp SET limite_spam_hasta = datetime('now','+${HORAS_FRENO_SPAM} hours') WHERE store_id = ?`).run(storeId);
+  return !antes;
+}
+export const MOTIVO_SPAM = `en pausa: Meta frenó tu número porque varios clientes marcaron mensajes como spam (se retoma solo en unas ${HORAS_FRENO_SPAM} horas)`;
+
 /** ¿Están pausados los mensajes opcionales (recordatorios, seguimiento de pedidos, remarketing)? */
 export function frenoActivo(storeId: string): boolean {
+  if (frenoSpam(storeId)) return true;
   const c = calidadMeta(storeId);
   return (c === 'YELLOW' || c === 'RED') && calidadCfg(storeId).frenoAuto;
 }
-export const MOTIVO_FRENO = 'pausado: la calidad del número en Meta está en media o baja (se reanuda solo cuando vuelva a alta)';
+export const MOTIVO_FRENO = 'pausado: Meta bajó la calidad de tu número o lo frenó por spam (se reanuda solo cuando se normalice)';
 export function guardarCalidadCfg(storeId: string, parcial: Partial<CalidadCfg>): CalidadCfg {
   const nuevo = { ...calidadCfg(storeId), ...parcial };
   db.prepare("INSERT INTO store_integrations (store_id, tipo, config, updated_at) VALUES (?, 'calidad', ?, datetime('now')) ON CONFLICT(store_id, tipo) DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at").run(storeId, JSON.stringify(nuevo));
@@ -172,6 +193,7 @@ export function resumenCalidad(storeId: string) {
   return {
     cfg: calidadCfg(storeId), bajas, proactivos7d: total, tope: TOPE_DIARIO, porTipo, opcionales,
     calidadMeta: wa?.calidad_meta || '', calidadAt: wa?.calidad_at || null, freno: frenoActivo(storeId),
+    frenoSpamHasta: frenoSpamHasta(storeId),
   };
 }
 

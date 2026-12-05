@@ -291,7 +291,7 @@ const P_CONFIRMADO = { confirmado: { type: 'boolean', description: 'true solo de
 // spam ante Meta, todo lo que le llega a un cliente por WhatsApp desde Claude o SKY pasa por aquí,
 // ADEMÁS de las reglas de siempre (las de cada módulo: avisos de pedido, remarketing, etc.).
 /** Herramientas que le escriben al cliente por WhatsApp. */
-const TOCAN_WHATSAPP = new Set(['responder_chat', 'enviar_plantilla', 'poner_guia_a_mano', 'reenviar_guia', 'comentarios', 'cambiar_estado_pedido', 'confirmar_pedido', 'crear_pedido', 'despachar_pedido', 'crear_pedido_del_resumen', 'avisar_novedad', 'resolver_novedad']);
+const TOCAN_WHATSAPP = new Set(['responder_chat', 'enviar_plantilla', 'enviar_archivo_chat', 'poner_guia_a_mano', 'reenviar_guia', 'comentarios', 'cambiar_estado_pedido', 'confirmar_pedido', 'crear_pedido', 'despachar_pedido', 'crear_pedido_del_resumen', 'avisar_novedad', 'resolver_novedad']);
 /** Máximo de acciones de la IA que le escriben a clientes, por tienda y por hora. */
 const CUPO_HORA_WHATSAPP = 30;
 /** Espera mínima entre una y otra, por tienda (como lo haría una persona). */
@@ -1018,6 +1018,41 @@ export const HERRAMIENTAS: Herramienta[] = [
     },
   },
   {
+    nombre: 'gestionar_novedad', titulo: 'Gestionar novedades de envío', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Lo que se hace con las novedades en el panel, aparte de resolverlas o avisar al cliente: «revisar_effi» pregunta ya a Effi por novedades nuevas; «sin_pedido» lista las novedades que Effi reportó pero no se encontró su pedido; «vincular» une una de esas al pedido correcto; «ocultar» quita una novedad de la lista (ya se gestionó por fuera).',
+    props: {
+      ...P_TIENDA, accion: { type: 'string', enum: ['revisar_effi', 'sin_pedido', 'vincular', 'ocultar'], description: 'Qué hacer.' },
+      novedad: { type: 'string', description: 'Id de la novedad (de «sin_pedido» o de la herramienta novedades).' },
+      pedido: { type: 'string', description: 'El pedido (DF-123): con «vincular», al que pertenece; con «ocultar», se oculta su novedad abierta.' }, ...P_CONFIRMADO,
+    },
+    requeridos: ['accion'],
+    async ejecutar(a, s) {
+      exigir(s, 'pedidos');
+      if (a.accion === 'revisar_effi') return { ok: true, ...(await api(s, 'POST', '/novedades/sync', {})) };
+      if (a.accion === 'sin_pedido') {
+        const r = await api(s, 'GET', '/novedades/estado') as { ts?: string; error?: string; sinPedido?: Record<string, unknown>[] };
+        return { ultimaRevision: horaCO(r.ts), errorEffi: r.error || undefined, sinPedido: (r.sinPedido || []).map((n) => ({ novedad: n.id, guia: n.guia, destinatario: n.destinatario, transportadora: n.transportadora, estado: n.estado, aclaracion: n.aclaracion, dias: n.dias })) };
+      }
+      let id = txt(a.novedad);
+      let o: Record<string, unknown> | undefined;
+      if (a.pedido) o = pedidoDe(s, a.pedido);
+      if (a.accion === 'ocultar' && !id && o) id = txt((db.prepare('SELECT id FROM novedades WHERE store_id = ? AND order_id = ? AND abierta = 1 AND oculta = 0 ORDER BY created_at DESC LIMIT 1').get(s.storeId, txt(o.id)) as { id: string } | undefined)?.id);
+      if (!id) fallo('Dime cuál novedad (su id) o el pedido.');
+      const n = db.prepare('SELECT guia, destinatario, estado_txt FROM novedades WHERE store_id = ? AND id = ?').get(s.storeId, id) as { guia: string; destinatario: string; estado_txt: string } | undefined;
+      if (!n) fallo('No encontré esa novedad.');
+      const deQuien = `la novedad de la guía ${n!.guia}${n!.destinatario ? ` (${n!.destinatario})` : ''}${n!.estado_txt ? `: ${n!.estado_txt}` : ''}`;
+      if (a.accion === 'vincular') {
+        if (!o) fallo('Dime a qué pedido pertenece (DF-123).');
+        const pide = confirmar(a, `Unir ${deQuien} al pedido DF-${o!.numero} de ${o!.cliente}.`);
+        if (pide) return pide;
+        return { ok: true, ...(await api(s, 'POST', `/novedades/${encodeURIComponent(id)}/vincular`, { numero: o!.numero })) };
+      }
+      const pide = confirmar(a, `Ocultar ${deQuien} de la lista de novedades (no se le avisa nada a nadie).`);
+      if (pide) return pide;
+      return { ok: true, ...(await api(s, 'POST', `/novedades/${encodeURIComponent(id)}/ocultar`, {})) };
+    },
+  },
+  {
     nombre: 'novedades', titulo: 'Pedidos con novedad', tipo: 'leer', alcance: 'tienda',
     descripcion: 'Envíos con novedad (la transportadora no pudo entregar: dirección errada, cliente ausente…) y pedidos en oficina, para gestionarlos.',
     props: { ...P_TIENDA },
@@ -1227,6 +1262,74 @@ export const HERRAMIENTAS: Herramienta[] = [
     },
   },
   {
+    nombre: 'enviar_archivo_chat', titulo: 'Enviar fotos o archivos por el chat', tipo: 'cliente', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Envía a UN cliente por su chat las fotos de un producto (o de una variante: talla/color) que están en DealFlow, o una imagen/PDF/video desde un enlace. Como en el panel: solo dentro de las 24 h desde que el cliente escribió (si no, usa enviar_plantilla) y el chat pasa a la persona. Máximo 4 archivos por vez, con pausa entre uno y otro.',
+    props: {
+      ...P_TIENDA, chat: { type: 'string', description: 'Id del chat, celular o nombre.' },
+      producto: { type: 'string', description: 'Producto del que se mandan las fotos.' },
+      variante: { type: 'string', description: 'Opcional: la variante (ej. «M · Negro»); si tiene fotos propias se mandan esas.' },
+      url: { type: 'string', description: 'En vez del producto: enlace (https) de la imagen, PDF o video.' },
+      cuantas: { type: 'number', description: 'Cuántas fotos del producto (1 a 4, por defecto 1).' },
+      texto: { type: 'string', description: 'Texto que acompaña la primera foto (opcional).' }, ...P_CONFIRMADO,
+    },
+    requeridos: ['chat'],
+    async ejecutar(a, s) {
+      exigir(s, 'chats');
+      const l = chatDe(s, a.chat);
+      if (Number(l.no_contactar)) fallo('Este cliente pidió que no le escribamos. No se le envía nada.');
+      const { ventanaDeLead } = await import('./wa.js');
+      const v = ventanaDeLead(s.storeId, txt(l.id));
+      if (v.aplica && !v.abierta) fallo('Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja mandarle fotos. Escríbele primero con una plantilla (enviar_plantilla) y, cuando responda, le mandas las fotos.');
+      let fuentes: string[] = []; let que = '';
+      if (a.url) {
+        if (!/^https:\/\//i.test(txt(a.url))) fallo('El enlace tiene que empezar por https://');
+        fuentes = [txt(a.url)]; que = 'el archivo del enlace';
+      } else if (a.producto) {
+        const p = productoDe(s, a.producto);
+        let fotos: string[] = [];
+        if (a.variante) {
+          const vars = db.prepare('SELECT id, label, fotos_subidas FROM variants WHERE product_id = ?').all(txt(p.id)) as { id: string; label: string; fotos_subidas: string }[];
+          const vv = elegirOpcion(vars.map((x) => ({ ...x, nombre: x.label })), txt(a.variante), `las variantes de ${p.nombre}`);
+          fotos = pj<string[]>(vv.fotos_subidas, []);
+          // Foto del color/talla en las opciones del producto.
+          if (!fotos.length) for (const g of pj<{ valores?: { valor?: string; foto?: string }[] }[]>(txt(p.opciones), [])) for (const x of g.valores || []) if (x.foto && x.valor && normal(vv.label).split(' · ').includes(normal(x.valor))) fotos.push(x.foto);
+          que = `${p.nombre} «${vv.label}»`;
+        }
+        if (!fotos.length) { fotos = pj<string[]>(txt(p.fotos_subidas), []); que = que ? `${que} (no tiene fotos propias: van las del producto)` : txt(p.nombre); }
+        fuentes = fotos.filter(Boolean).slice(0, Math.min(4, Math.max(1, Number(a.cuantas) || 1)));
+        if (!fuentes.length) fallo(`El producto ${p.nombre} no tiene fotos subidas en DealFlow.`);
+      } else fallo('Dime el producto (y si quieres la variante) o el enlace del archivo.');
+      const pide = confirmar(a, `Enviarle a ${l.nombre} (${l.tel}) ${a.url ? `el archivo ${txt(a.url)}` : `${fuentes.length > 1 ? `${fuentes.length} fotos` : 'la foto'} de ${que}`}${a.texto ? ` con el texto «${txt(a.texto)}»` : ''}. El chat pasa a ti (el bot deja de contestar ahí hasta que se lo devuelvas).`);
+      if (pide) return pide;
+      const fs = await import('node:fs'); const { mediaPath } = await import('./media.js');
+      const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', pdf: 'application/pdf' };
+      let enviadas = 0; const avisos: string[] = [];
+      for (let i = 0; i < fuentes.length; i++) {
+        const f = fuentes[i];
+        let buf: Buffer; let mime = MIME[(f.split('?')[0].split('.').pop() || '').toLowerCase()] || '';
+        const local = f.match(/^\/api\/media\/([^/]+)\/([^/?#]+)/);
+        if (local) {
+          const ruta = mediaPath(local[1], decodeURIComponent(local[2]));
+          if (!fs.existsSync(ruta)) { avisos.push(`No encontré el archivo ${local[2]}.`); continue; }
+          buf = fs.readFileSync(ruta);
+        } else if (/^https?:\/\//i.test(f)) {
+          const r = await fetch(f, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+          if (!r?.ok) { avisos.push(`No se pudo bajar ${f}.`); continue; }
+          buf = Buffer.from(await r.arrayBuffer());
+          mime = (r.headers.get('content-type') || '').split(';')[0].trim() || mime;
+        } else { avisos.push(`Archivo no válido: ${f}.`); continue; }
+        if (buf.length > 15 * 1024 * 1024) { avisos.push('Un archivo pesa más de 15 MB: WhatsApp no lo deja enviar.'); continue; }
+        if (!/^(image|video)\/|^application\/pdf$/.test(mime)) { avisos.push(`El archivo ${f.split('/').pop()} no es imagen, video ni PDF.`); continue; }
+        const nombre = decodeURIComponent(f.split('?')[0].split('/').pop() || 'archivo');
+        const r = await api(s, 'POST', `/leads/${l.id}/media`, { dataUrl: `data:${mime};base64,${buf.toString('base64')}`, nombre, caption: i === 0 ? txt(a.texto) : '' });
+        if (r.enviadoPorWhatsapp === false) avisos.push(txt(r.aviso) || 'WhatsApp no lo envió.'); else enviadas++;
+        if (i < fuentes.length - 1) await new Promise((ok) => setTimeout(ok, 3000));
+      }
+      if (!enviadas) fallo(avisos.join(' ') || 'No se envió nada.');
+      return { ok: true, enviadas, avisos: avisos.length ? avisos : undefined };
+    },
+  },
+  {
     nombre: 'asignar_chat', titulo: 'Pasar un chat al bot o a una persona', tipo: 'cambiar', alcance: 'tienda',
     descripcion: 'Devuelve el chat al bot (vuelve a responder solo) o lo pasa a una persona del equipo. También cambia la etiqueta o la nota interna del chat.',
     props: {
@@ -1311,6 +1414,84 @@ export const HERRAMIENTAS: Herramienta[] = [
       if (!Object.keys(body).length) fallo('Dime qué cambiar del producto.');
       const r = await api(s, 'PATCH', `/products/${p.id}`, body);
       return { ok: true, producto: p.nombre, cambiado: Object.keys(body), aviso: r.bloqueado ? 'Es un producto de la biblioteca: solo se cambia el precio y la promo.' : undefined };
+    },
+  },
+  {
+    nombre: 'variantes_producto', titulo: 'Ver, agregar o quitar variantes de un producto', tipo: 'cambiar', alcance: 'tienda', soloMcp: true,
+    descripcion: 'Las variantes (tallas, colores…) de un producto, como en el panel. «ver» las lista con su stock, su vínculo con Effi y los pedidos abiertos que las usan. «agregar» / «quitar»: si el producto tiene opciones (ej. Talla: S, M, L × Color), se agrega o quita un VALOR de una opción y las variantes se arman solas (todas las combinaciones); si no tiene opciones, se agregan o quitan variantes sueltas por su nombre.',
+    props: {
+      ...P_TIENDA, producto: { type: 'string', description: 'Nombre o id del producto.' },
+      accion: { type: 'string', enum: ['ver', 'agregar', 'quitar'], description: 'Qué hacer (por defecto «ver»).' },
+      valores: { type: 'array', items: { type: 'string' }, description: 'Con opciones: los valores a agregar o quitar (ej. ["XL"]). Sin opciones: las variantes completas (ej. ["XL · Negro"]).' },
+      opcion: { type: 'string', description: 'Con opciones: a cuál opción (ej. «Talla»). Si el producto tiene una sola, no hace falta.' },
+      stock: { type: 'number', description: 'Stock de las variantes nuevas (por defecto 0).' }, ...P_CONFIRMADO,
+    },
+    requeridos: ['producto'],
+    async ejecutar(a, s) {
+      exigir(s, 'productos_editar');
+      const p = productoDe(s, a.producto);
+      type Grupo = { nombre: string; valores: { valor: string; foto?: string }[] };
+      const grupos = pj<Grupo[]>(txt(p.opciones), []).filter((g) => (g.valores || []).some((v) => txt(v.valor).trim()));
+      const vars = db.prepare("SELECT id, label, stock, COALESCE(json_extract(refs,'$.effi_id'),'') effi FROM variants WHERE product_id = ? ORDER BY orden").all(txt(p.id)) as { id: string; label: string; stock: number; effi: string }[];
+      // Pedidos abiertos que usan cada variante (para no dejarlos sin su variante).
+      const abiertos = (vid: string) => (db.prepare("SELECT o.numero FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.variant_id = ? AND o.estado NOT IN ('Entregado','Cancelado','Devuelto') LIMIT 10").all(vid) as { numero: number }[]).map((x) => `DF-${x.numero}`);
+      const accion = txt(a.accion) || 'ver';
+      if (accion === 'ver') {
+        return { producto: p.nombre, opciones: grupos.map((g) => ({ opcion: g.nombre, valores: g.valores.map((v) => v.valor) })),
+          variantes: vars.map((v) => ({ variante: v.label, stock: v.stock, effi: v.effi ? `#${v.effi}` : 'sin vincular', pedidosAbiertos: abiertos(v.id) })) };
+      }
+      const valores = (Array.isArray(a.valores) ? a.valores : []).map((x) => txt(x).trim()).filter(Boolean);
+      if (!valores.length) fallo(`Dime qué ${grupos.length ? 'valores' : 'variantes'} ${accion === 'agregar' ? 'agregar' : 'quitar'}.`);
+      const stock = Math.max(0, Math.round(Number(a.stock) || 0));
+      if (grupos.length) {
+        const g = grupos.length === 1 && !a.opcion ? grupos[0] : a.opcion ? elegirOpcion(grupos.map((x) => ({ ...x, id: x.nombre })), txt(a.opcion), `las opciones de ${p.nombre}`) : fallo(`¿A cuál opción? ${grupos.map((x) => x.nombre).join(' · ')}.`);
+        const actuales = g.valores.map((v) => txt(v.valor));
+        const otras = grupos.filter((x) => x.nombre !== g.nombre).reduce((n, x) => n * x.valores.filter((v) => txt(v.valor).trim()).length, 1);
+        let nuevos: Grupo['valores'];
+        let texto: string;
+        if (accion === 'agregar') {
+          const add = valores.filter((v) => !actuales.some((x) => normal(x) === normal(v)));
+          if (!add.length) fallo(`${g.nombre} ya tiene ${valores.join(', ')}.`);
+          nuevos = [...g.valores, ...add.map((valor) => ({ valor }))];
+          texto = `Agregar a «${g.nombre}» de ${p.nombre}: ${add.join(', ')}. Se crean ${add.length * otras} variante(s) nueva(s) con stock 0 (luego se ajusta con cambiar_stock).`;
+        } else {
+          const quita = actuales.filter((x) => valores.some((v) => normal(v) === normal(x)));
+          if (!quita.length) fallo(`«${g.nombre}» no tiene ${valores.join(', ')}. Tiene: ${actuales.join(', ')}.`);
+          if (quita.length === actuales.length) fallo(`No puedo dejar «${g.nombre}» sin valores.`);
+          nuevos = g.valores.filter((v) => !quita.includes(txt(v.valor)));
+          const caen = vars.filter((v) => v.label.split(' · ').some((t) => quita.some((q) => normal(q) === normal(t))));
+          const usados = caen.flatMap((v) => abiertos(v.id));
+          texto = `Quitar de «${g.nombre}» de ${p.nombre}: ${quita.join(', ')}. Se borran ${caen.length} variante(s): ${caen.map((v) => `${v.label} (stock ${v.stock})`).join(', ')}.${usados.length ? ` OJO: hay pedidos abiertos con esas variantes (${usados.join(', ')}); quedarían sin variante para despachar.` : ''}`;
+        }
+        const pide = confirmar(a, texto);
+        if (pide) return pide;
+        const todos = pj<Grupo[]>(txt(p.opciones), []).map((x) => (x.nombre === g.nombre ? { ...x, valores: nuevos } : x));
+        await api(s, 'PATCH', `/products/${p.id}`, { opciones: todos });
+        const ahora = db.prepare('SELECT label FROM variants WHERE product_id = ? ORDER BY orden').all(txt(p.id)) as { label: string }[];
+        return { ok: true, variantes: ahora.map((v) => v.label) };
+      }
+      // Sin opciones: variantes sueltas.
+      if (accion === 'agregar') {
+        const add = valores.filter((v) => !vars.some((x) => normal(x.label) === normal(v)));
+        if (!add.length) fallo(`${p.nombre} ya tiene esas variantes.`);
+        const pide = confirmar(a, `Agregar a ${p.nombre} la(s) variante(s): ${add.join(', ')} con stock ${stock}.`);
+        if (pide) return pide;
+        for (const label of add) await api(s, 'POST', `/products/${p.id}/variants`, { label, stock });
+        return { ok: true, agregadas: add };
+      }
+      // Cada valor: la variante exacta; si no, todas las que tengan ese valor («Verde» → M · Verde y L · Verde).
+      const quitar = [...new Map(valores.flatMap((v) => {
+        const exacta = vars.filter((x) => normal(x.label) === normal(v));
+        if (exacta.length) return exacta;
+        const conValor = vars.filter((x) => x.label.split(/\s*·\s*/).some((t) => normal(t) === normal(v)));
+        return conValor.length ? conValor : [elegirOpcion(vars.map((x) => ({ ...x, nombre: x.label })), v, `las variantes de ${p.nombre}`)];
+      }).map((x) => [x.id, x])).values()];
+      if (quitar.length === vars.length) fallo(`Eso borraría todas las variantes de ${p.nombre}.`);
+      const usados = quitar.flatMap((v) => abiertos(v.id));
+      const pide = confirmar(a, `Borrar de ${p.nombre} la(s) variante(s): ${quitar.map((v) => `${v.label} (stock ${v.stock})`).join(', ')}.${usados.length ? ` OJO: hay pedidos abiertos con esas variantes (${usados.join(', ')}).` : ''}`);
+      if (pide) return pide;
+      for (const v of quitar) await api(s, 'DELETE', `/variants/${v.id}`);
+      return { ok: true, borradas: quitar.map((v) => v.label) };
     },
   },
   {

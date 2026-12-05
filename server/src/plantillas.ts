@@ -12,7 +12,29 @@ export interface Plantilla {
   /** Plantillas a las que reemplaza: al instalar esta, aquellas dejan de figurar como instaladas. */
   reemplaza?: string[];
   nuevo?: boolean;
+  /** Tipo de negocio al que sirve (por defecto e-commerce). Cada tienda ve solo las de su tipo. */
+  tipo?: string;
 }
+
+// ── Restaurante · domicilios por WhatsApp ──────────────────────────────────────
+export const ID_RESTAURANTE = 'restaurante-v1';
+const RESTAURANTE_INSTRUCCIONES = `Eres quien atiende los pedidos a domicilio de un restaurante por WhatsApp en Colombia. Atiende con calidez y rapidez, en tono cercano de "tú", con mensajes cortos. Tu meta es tomar el pedido completo y sin errores.
+Cómo atender:
+1. Saluda y ofrece la carta (los productos del catálogo son la carta: platos, bebidas, adicionales). Si piden recomendación, sugiere lo más pedido o el plato del día.
+2. Toma el pedido plato por plato con su cantidad y cómo lo quieren (sin cebolla, término de la carne, salsas, bebida). Ofrece una bebida o un adicional una sola vez, sin insistir.
+3. Pide la dirección completa con el barrio, y el nombre de quien recibe. Con el barrio dile el valor del domicilio según la tabla de domicilios; si el barrio no está en la tabla, dile que vas a confirmar si llegan allá y pasa el chat a una persona.
+4. Pregunta cómo va a pagar (por ejemplo efectivo, con cuánto paga para llevar el cambio, Nequi o transferencia, según los medios de pago del restaurante).
+5. Haz el resumen: platos con cantidad y precio, domicilio, total, dirección, barrio y forma de pago, y pide que confirme.
+6. Cuando confirme, registra el pedido y dile el tiempo estimado de entrega.
+Si el restaurante está cerrado según el horario, dilo con amabilidad, di a qué hora abre y no tomes el pedido para ya.`;
+const RESTAURANTE_REGLAS = [
+  'Solo ofrece lo que está en la carta, con sus precios exactos. No inventes platos, precios, promociones ni tiempos.',
+  'Si un plato está agotado, dilo y ofrece otro parecido de la carta.',
+  'Antes de registrar el pedido confirma siempre: platos y cantidades, cómo los quiere, dirección con barrio, valor del domicilio, total y forma de pago.',
+  'El valor del domicilio sale de la tabla de domicilios por barrio. Nunca lo inventes.',
+  'Si pagan en efectivo, pregunta con cuánto pagan para llevar el cambio.',
+  'Si el cliente tiene un reclamo (pedido frío, faltó algo, se demoró), discúlpate y pasa el chat a una persona.',
+];
 
 export const PLANTILLAS: Plantilla[] = [
   {
@@ -42,6 +64,20 @@ export const PLANTILLAS: Plantilla[] = [
       'Todas las reglas de venta ya cargadas',
       'Tono y flujo de cierre profesional para ropa',
       'Luego importa productos desde la Biblioteca',
+    ],
+  },
+  {
+    id: ID_RESTAURANTE,
+    nombre: 'Restaurante · Domicilios',
+    descripcion: 'El asistente toma pedidos a domicilio por WhatsApp: ofrece la carta, toma cada plato con cómo lo quieren, cobra el domicilio según el barrio, pregunta cómo pagan, confirma y registra el pedido para la cocina.',
+    precio: 0,
+    version: '1',
+    tipo: 'restaurante',
+    features: [
+      'Toma el pedido plato por plato, con adicionales y cómo lo quieren',
+      'Domicilio según el barrio y pago en efectivo (con cambio), Nequi o transferencia',
+      'Respeta el horario: si está cerrado, dice a qué hora abren',
+      'Resumen y confirmación antes de registrar el pedido',
     ],
   },
 ];
@@ -339,6 +375,11 @@ export function instalarPlantilla(storeId: string, plantillaId: string, force = 
   limpiarGestion(storeId); // otra plantilla manda ahora
   if (snapshotUtil(snap)) {
     aplicarSnapshot(snap, storeId, plantillaId);
+  } else if (plantillaId === ID_RESTAURANTE) {
+    db.prepare(
+      `INSERT INTO assistants (store_id, instrucciones, reglas) VALUES (?,?,?)
+       ON CONFLICT(store_id) DO UPDATE SET instrucciones = excluded.instrucciones, reglas = excluded.reglas`,
+    ).run(storeId, RESTAURANTE_INSTRUCCIONES, j(RESTAURANTE_REGLAS));
   } else if (plantillaId === 'ecommerce-v10') {
     // Respaldo de fábrica si no hay tienda maestra con contenido: solo el
     // asistente (instrucciones + reglas). Los productos van por la Biblioteca.
@@ -391,7 +432,8 @@ export function listarPlantillas(storeId: string) {
     (db.prepare('SELECT template_id, version FROM installed_templates WHERE store_id = ?').all(storeId) as { template_id: string; version: string }[]).map((r) => [r.template_id, r.version]),
   );
   const respaldos = new Set((db.prepare('SELECT DISTINCT template_id FROM assistant_respaldos WHERE store_id = ?').all(storeId) as { template_id: string }[]).map((r) => r.template_id));
-  return PLANTILLAS.map((p) => ({
+  const tipo = tipoNegocio(storeId);
+  return PLANTILLAS.filter((p) => (p.tipo || 'ecommerce') === tipo).map((p) => ({
     ...p,
     instalada: inst.has(p.id),
     // Instalada con una versión anterior: se ofrece actualizar.
@@ -408,9 +450,10 @@ export function listarPlantillas(storeId: string) {
 try { db.exec("ALTER TABLE stores ADD COLUMN tipo_negocio TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
 export interface TipoNegocio { id: string; nombre: string; descripcion: string; disponible: boolean; plantilla: string; color: string }
 export const TIPOS_NEGOCIO: TipoNegocio[] = [
-  { id: 'ecommerce', nombre: 'E-commerce', descripcion: 'Dropshipping y ventas por WhatsApp: el asistente vende, toma el pedido, lo confirma y lo despacha.', disponible: true, plantilla: ID_V2, color: '#10B981' },
-  { id: 'b2b', nombre: 'B2B · Mayoristas', descripcion: 'Ventas entre empresas: cotizaciones, pedidos por volumen y clientes recurrentes.', disponible: false, plantilla: '', color: '#6366F1' },
-  { id: 'soporte', nombre: 'Soporte técnico', descripcion: 'Atención de casos: diagnóstico, seguimiento de tickets y garantías.', disponible: false, plantilla: '', color: '#F59E0B' },
+  { id: 'ecommerce', nombre: 'Tienda online', descripcion: 'Dropshipping y ventas por WhatsApp: el asistente vende, toma el pedido, lo confirma y lo despacha.', disponible: true, plantilla: ID_V2, color: '#10B981' },
+  { id: 'restaurante', nombre: 'Restaurante', descripcion: 'Domicilios por WhatsApp y carta digital con QR: el asistente toma el pedido, cobra el domicilio por barrio y lo manda a la cocina.', disponible: true, plantilla: ID_RESTAURANTE, color: '#FB923C' },
+  { id: 'servicios', nombre: 'Servicios con citas', descripcion: 'Peluquerías, spas, consultorios: el asistente agenda en los horarios libres y recuerda la cita.', disponible: false, plantilla: '', color: '#38BDF8' },
+  { id: 'b2b', nombre: 'Mayoristas', descripcion: 'Ventas entre empresas: cotizaciones, precio por cantidad y cartera.', disponible: false, plantilla: '', color: '#6366F1' },
 ];
 export function tipoNegocio(storeId: string): string {
   const r = db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(storeId) as { tipo_negocio: string } | undefined;

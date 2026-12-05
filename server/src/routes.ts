@@ -143,7 +143,10 @@ api.post('/auth/registro', (req, res) => {
       db.prepare('INSERT OR IGNORE INTO assistants (store_id) VALUES (?)').run(storeId);
     });
     crear();
-    void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId)).catch(() => {});
+    // Tipo de negocio elegido al registrarse: trae su plantilla del asistente y su menú del panel.
+    const tipo = ['ecommerce', 'restaurante'].includes(String(req.body?.tipo)) ? String(req.body.tipo) : 'ecommerce';
+    db.prepare('UPDATE stores SET tipo_negocio = ? WHERE id = ?').run(tipo, storeId);
+    void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId, tipo)).catch(() => {});
     // Llegó por el link de referidos de una cuenta: queda en su red.
     if (req.body?.ref) { try { vincularPorLink(storeId, String(req.body.ref)); } catch (e) { console.error('[referidos] registro', e); } }
   } catch (e) {
@@ -157,7 +160,7 @@ api.post('/auth/registro', (req, res) => {
 
   const user: AuthUser = { id: userId, email, nombre: nombre.trim(), role: 'VENDEDOR', storeId };
   setAuthCookie(res, user, req.hostname);
-  res.json({ user: { ...user, esDueno: true } });
+  res.json({ user: { ...user, esDueno: true, tipoNegocio: ['ecommerce', 'restaurante'].includes(String(req.body?.tipo)) ? String(req.body.tipo) : 'ecommerce' } });
 });
 
 // Recuperar contraseña por correo: siempre responde igual (no revela si la cuenta existe).
@@ -221,7 +224,9 @@ api.get('/auth/me', requireAuth, (req, res) => {
   const tiendaNombre = impersonando && req.user!.storeId
     ? (db.prepare('SELECT nombre FROM stores WHERE id = ?').get(req.user!.storeId) as { nombre: string } | undefined)?.nombre || ''
     : '';
-  res.json({ user: { ...req.user, esDueno: esDuenoDeTienda(req.user), permisos: permisosDe(req.user), impersonando, tiendaNombre } });
+  // Tipo de negocio de la tienda: el panel arma su menú según esto.
+  const tipoNegocio = req.user!.storeId ? ((db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(req.user!.storeId) as { tipo_negocio: string } | undefined)?.tipo_negocio || 'ecommerce') : '';
+  res.json({ user: { ...req.user, esDueno: esDuenoDeTienda(req.user), permisos: permisosDe(req.user), impersonando, tiendaNombre, tipoNegocio } });
 });
 
 // ── Perfil de la cuenta (cualquier rol: vendedor, admin o superadmin) ──
@@ -336,7 +341,9 @@ api.post('/crear-tienda', requireAuth, requireStore, (req, res) => {
       db.prepare('UPDATE users SET store_id = ? WHERE id = ?').run(storeId, req.user!.id);
     });
     crear();
-    void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId)).catch(() => {});
+    const tipo = ['ecommerce', 'restaurante'].includes(String(req.body?.tipo)) ? String(req.body.tipo) : 'ecommerce';
+    db.prepare('UPDATE stores SET tipo_negocio = ? WHERE id = ?').run(tipo, storeId);
+    void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId, tipo)).catch(() => {});
   } catch (e) {
     console.error('[crear-tienda] error', e);
     return res.status(500).json({ error: 'No pudimos crear la tienda. ' + (e instanceof Error ? e.message : '') });

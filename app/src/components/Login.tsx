@@ -281,6 +281,8 @@ export function Login({ df }: { df: DealFlowState }) {
   }, []);
   const [nombre, setNombre] = useState('');
   const [negocio, setNegocio] = useState('');
+  // Tipo de negocio: trae su asistente y su menú. ?tipo=restaurante (desde la página de restaurantes) lo deja elegido.
+  const [tipo, setTipo] = useState(() => (new URLSearchParams(location.search).get('tipo') === 'restaurante' ? 'restaurante' : 'ecommerce'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [verClave, setVerClave] = useState(false);
@@ -296,7 +298,7 @@ export function Login({ df }: { df: DealFlowState }) {
     if (enviando) return;
     setEnviando(true);
     try {
-      await (esRegistro ? df.registrar(nombre, negocio, email, password) : df.login(email, password));
+      await (esRegistro ? df.registrar(nombre, negocio, email, password, tipo) : df.login(email, password));
     } finally {
       // Si el login fue exitoso este componente se desmonta; si no, reactivamos el botón.
       window.setTimeout(() => setEnviando(false), 400);
@@ -406,15 +408,34 @@ export function Login({ df }: { df: DealFlowState }) {
               <form onSubmit={(e) => { e.preventDefault(); void entrar(); }}>
                 {esRegistro && (
                   <>
+                    <span className="dfl-label" id="dfl-tipo-lbl">¿Qué tipo de negocio tienes?</span>
+                    <div role="radiogroup" aria-labelledby="dfl-tipo-lbl" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginBottom: 16 }}>
+                      {([
+                        { id: 'ecommerce', nombre: 'Tienda online', desc: 'Vende y despacha por WhatsApp', ok: true },
+                        { id: 'restaurante', nombre: 'Restaurante', desc: 'Domicilios y carta con QR', ok: true },
+                        { id: 'servicios', nombre: 'Servicios con citas', desc: 'Muy pronto', ok: false },
+                        { id: 'b2b', nombre: 'Mayoristas', desc: 'Muy pronto', ok: false },
+                      ] as const).map((t) => {
+                        const on = tipo === t.id;
+                        return (
+                          <button key={t.id} type="button" role="radio" aria-checked={on} disabled={!t.ok} onClick={() => setTipo(t.id)}
+                            style={{ textAlign: 'left', padding: '10px 12px', borderRadius: 12, cursor: t.ok ? 'pointer' : 'not-allowed', fontFamily: 'inherit', opacity: t.ok ? 1 : 0.5,
+                              border: `1.5px solid ${on ? C.green : C.lineStrong}`, background: on ? 'rgba(52,211,153,.10)' : 'transparent', color: C.text }}>
+                            <div style={{ fontSize: 14, fontWeight: 700 }}>{t.nombre}</div>
+                            <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{t.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
                     <label className="dfl-label" htmlFor="dfl-nombre">Tu nombre</label>
                     <div className="dfl-field">
                       <IcoUser />
                       <input id="dfl-nombre" className="dfl-input" value={nombre} onChange={(e) => { setNombre(e.target.value); limpiar(); }} placeholder="Ej: Camila Torres" autoComplete="name" />
                     </div>
-                    <label className="dfl-label" htmlFor="dfl-negocio">Nombre de tu tienda</label>
+                    <label className="dfl-label" htmlFor="dfl-negocio">{tipo === 'restaurante' ? 'Nombre de tu restaurante' : 'Nombre de tu tienda'}</label>
                     <div className="dfl-field">
                       <IcoStore />
-                      <input id="dfl-negocio" className="dfl-input" value={negocio} onChange={(e) => { setNegocio(e.target.value); limpiar(); }} placeholder="Ej: Luna Accesorios" />
+                      <input id="dfl-negocio" className="dfl-input" value={negocio} onChange={(e) => { setNegocio(e.target.value); limpiar(); }} placeholder={tipo === 'restaurante' ? 'Ej: Asadero El Fogón' : 'Ej: Luna Accesorios'} />
                     </div>
                   </>
                 )}

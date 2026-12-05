@@ -15,6 +15,8 @@ export interface ApiUser {
   foto?: string;
   /** Permisos del rol en la tienda (el dueño los tiene todos). */
   permisos?: string[];
+  /** Tipo de negocio de la tienda (ecommerce | restaurante). */
+  tipoNegocio?: string;
 }
 
 /**
@@ -269,13 +271,13 @@ export const codigoReferido = () => { try { return localStorage.getItem('dealflo
 export const olvidarReferido = () => { try { localStorage.removeItem('dealflow:ref'); } catch { /* nada */ } };
 export const apiQuienInvita = (codigo: string) => req<{ nombre: string }>(`/api/referidos/codigo/${encodeURIComponent(codigo)}`, 'GET');
 
-export async function apiRegistro(nombre: string, negocio: string, correo: string, password: string): Promise<{ user?: ApiUser; error?: string }> {
+export async function apiRegistro(nombre: string, negocio: string, correo: string, password: string, tipo = 'ecommerce'): Promise<{ user?: ApiUser; error?: string }> {
   try {
     const r = await fetch('/api/auth/registro', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nombre, negocio, correo, password, ref: codigoReferido() || undefined }),
+      body: JSON.stringify({ nombre, negocio, correo, password, tipo, ref: codigoReferido() || undefined }),
     });
     const b = (await r.json()) as { user?: ApiUser; error?: string };
     if (!r.ok) return { error: b.error || 'No pudimos crear tu cuenta. Intenta de nuevo.' };
@@ -684,7 +686,7 @@ export const apiDesinstalarPlantilla = (id: string, borrarDatos: boolean) => req
 export interface MiTienda { id: string; nombre: string; activa: boolean; estado: string; bloqueada: boolean }
 export const apiMisTiendas = () => req<{ tiendas: MiTienda[] }>('/api/mis-tiendas', 'GET');
 export const apiCambiarTienda = (id: string) => req<{ ok: true }>(`/api/cambiar-tienda/${id}`, 'POST');
-export const apiCrearTienda = (nombre: string) => req<{ ok: true; storeId: string }>('/api/crear-tienda', 'POST', { nombre });
+export const apiCrearTienda = (nombre: string, tipo = 'ecommerce') => req<{ ok: true; storeId: string }>('/api/crear-tienda', 'POST', { nombre, tipo });
 export const apiEliminarMiTienda = (id: string) => req<{ ok: true }>(`/api/mis-tiendas/${id}`, 'DELETE');
 
 // ── Effi por API directa ──

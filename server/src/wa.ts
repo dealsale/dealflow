@@ -20,7 +20,7 @@ export function explicarErrorMeta(code: number | string | undefined, titulo = ''
     131049: 'Meta frenó el mensaje para cuidar la experiencia del cliente (recibió demasiados mensajes de empresas). Intenta más tarde.',
     131050: 'El cliente pidió no recibir mensajes de marketing de tu número.',
     131056: 'Demasiados mensajes seguidos al mismo cliente. Espera un momento antes de escribirle otra vez.',
-    131048: 'Meta limitó tu número porque varios mensajes fueron marcados como spam. Baja el ritmo de mensajes.',
+    131048: 'Meta frenó tu número por unas horas porque varios clientes marcaron mensajes como spam. DealFlow pausó los mensajes automáticos; no lo reenvíes por ahora.',
     130429: 'Se superó el límite de velocidad de envío de tu número. Espera unos minutos.',
     130472: 'Meta no lo entregó: el cliente está en un experimento de Meta que limita mensajes de marketing.',
     131031: 'La cuenta de WhatsApp Business está bloqueada o restringida por Meta.',
@@ -73,8 +73,25 @@ function registrarFallo(rowId: string, error: string): void {
       db.prepare(`UPDATE avisos_estado SET resultado = '', intentos = intentos + 1, proximo = datetime('now','+30 minutes'), detalle = ?
         WHERE wamid != '' AND wamid = (SELECT wa_msg_id FROM messages WHERE id = ?) AND resultado IN ('enviado','plantilla')`).run(`Meta no lo entregó: ${error}`.slice(0, 400), rowId);
     } catch { /* la cola aún no existe */ }
+    // Si era la confirmación de un pedido (Sí / No), el pedido NO debe quedar «esperando el sí»
+    // de alguien a quien no le llegó: vuelve a «no enviada» y se reintenta solo.
+    try {
+      db.prepare(`UPDATE orders SET confirmacion = 'fallo', confirmacion_error = ?
+        WHERE confirmacion = 'esperando' AND confirmacion_wamid != '' AND confirmacion_wamid = (SELECT wa_msg_id FROM messages WHERE id = ?)`).run(`Meta no la entregó: ${error}`.slice(0, 400), rowId);
+    } catch { /* columna aún no creada */ }
     if (!m) return;
     registrarLog(m.store_id, 'error', 'envio', `No se entregó el mensaje: ${error}`, m.lead_id);
+    // Freno por spam (131048): seguir enviando alarga el castigo. Se pausa todo lo que inicia la
+    // tienda unas horas y se avisa (una vez por freno).
+    if (/131048/.test(error)) {
+      const sid = m.store_id;
+      void import('./calidad.js').then((c) => {
+        if (!c.activarFrenoSpam(sid)) return;
+        registrarLog(sid, 'error', 'calidad', 'Meta frenó tu número porque varios clientes marcaron mensajes como spam (código 131048). DealFlow pausó por unas horas todos los mensajes que inicia la tienda (confirmaciones, avisos, recordatorios y remarketing) para no empeorarlo; se retoman solos y las confirmaciones pendientes salen después. Las respuestas a quien te escribe siguen saliendo.');
+        void import('./push.js').then((p) => p.enviarPush(sid, 'contactos', '⚠️ WhatsApp: Meta frenó tu número', 'Varios clientes marcaron mensajes como spam. Pausamos unas horas los mensajes automáticos para no empeorarlo.', { url: '/whatsapp' })).catch(() => {});
+        void import('./correo.js').then((co) => co.correoATienda(sid, 'alertas', 'WhatsApp: Meta frenó tu número por spam', '⚠️ Meta está frenando tus mensajes', ['Meta dejó de entregar los mensajes que tu tienda envía primero (por ejemplo, la confirmación de los pedidos) porque <b>varios clientes los marcaron como spam</b> (código 131048).', 'DealFlow pausó por unas horas todos los mensajes automáticos para no empeorarlo. Se retoman solos y las confirmaciones pendientes salen después. Las respuestas a quien te escribe siguen saliendo.', 'Para que no vuelva a pasar: avisa en tu tienda (Shopify) que le escribirás por WhatsApp para confirmar el pedido, y no reenvíes mensajes a mano mientras dure el freno.'], { texto: 'Ver WhatsApp', url: 'https://app.dealflow.sbs/whatsapp' })).catch(() => {});
+      }).catch(() => {});
+    }
     // Problema de pago en Meta (131042): afecta a toda la tienda → alerta general y al celular (1 vez cada 6 h).
     if (/131042/.test(error) && Date.now() - (alertaPago.get(m.store_id) || 0) > 6 * 3600e3) {
       alertaPago.set(m.store_id, Date.now());

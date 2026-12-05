@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icono, IcoTexto, type NombreIcono } from '../components/Icono';
 import { apiPreviaPlantilla, apiTiposNegocio, apiElegirTipoNegocio, type PreviaPlantilla, type TipoNegocio } from '../lib/api';
-import { notificar } from './dialogs';
+import { notificar, confirmar as preguntar } from './dialogs';
 import type { DealFlowState } from '../hooks/useDealFlowState';
 
 const ICONO: Record<string, NombreIcono> = {
@@ -31,9 +31,12 @@ export function PlantillasNegocio({ df }: { df: DealFlowState }) {
   const elegir = async (t: TipoNegocio) => {
     if (!t.disponible) return notificar(`${t.nombre} llega muy pronto.`, 'info');
     if (t.id === tipo) return;
+    // Cambiar de tipo cambia el asistente (se puede deshacer desde Plantillas) y el menú del panel.
+    if (!(await preguntar({ titulo: `¿Cambiar a ${t.nombre}?`, mensaje: `Tu asistente recibe la plantilla de ${t.nombre} (lo de ahora queda guardado y se puede deshacer) y el menú del panel cambia. Tus productos, chats y pedidos no se tocan.`, aceptar: 'Cambiar' }))) return;
     const r = await apiElegirTipoNegocio(t.id);
     if (r.error) return notificar(r.error, 'error');
     setTipo(t.id); df.reloadPlantillas();
+    location.reload(); // el menú se arma según el tipo de negocio
   };
   const [desinst, setDesinst] = useState<{ id: string; nombre: string } | null>(null);
   const [verDetalle, setVerDetalle] = useState<string | null>(null);

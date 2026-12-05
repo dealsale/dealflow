@@ -268,6 +268,8 @@ export interface SessionUser {
   foto?: string;
   /** Permisos del rol del colaborador (el dueño los tiene todos). */
   permisos?: string[];
+  /** Tipo de negocio de la tienda (ecommerce | restaurante): cambia el menú. */
+  tipoNegocio?: string;
 }
 
 export interface DecoratedLead extends Lead {
@@ -1173,7 +1175,10 @@ export function useDealFlowState() {
     return (Object.entries(SECCION_PERMISO) as [VendedorSection, string][]).filter(([, x]) => p.includes(x)).map(([sec]) => sec);
   };
   const esAgente = apiMode && sessionUser?.role === 'vendedor' && sessionUser?.esDueno === false;
-  const puedeVerSeccion = (sec: VendedorSection) => !esAgente || seccionesAgente().includes(sec);
+  // Restaurante: sin las secciones propias de una tienda online (despachos, biblioteca de productos, DealShop…).
+  const esRestaurante = sessionUser?.tipoNegocio === 'restaurante';
+  const SOLO_TIENDA: VendedorSection[] = ['logistica', 'leads', 'biblioteca', 'dealshop', 'landings', 'marketing'];
+  const puedeVerSeccion = (sec: VendedorSection) => (!esRestaurante || !SOLO_TIENDA.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
   /** ¿El usuario puede hacer esto? (el dueño, todo). */
   const puede = (permiso: string) => !esAgente || (sessionUser?.permisos || permisosRef.current || ['chats', 'leads', 'pedidos', 'pedidos_editar', 'productos', 'productos_editar']).includes(permiso);
   const inicioAgente = (): VendedorSection => seccionesAgente()[0] || 'crm';
@@ -1834,7 +1839,7 @@ export function useDealFlowState() {
       if (available) {
         const rol = user ? (user.role === 'ADMIN' ? 'admin' : user.role === 'SUPERADMIN' ? 'superadmin' : user.role === 'SOPORTE' ? 'soporte' : 'vendedor') : 'vendedor';
         permisosRef.current = user?.permisos || null;
-        setSessionUser(user ? { nombre: user.nombre, email: user.email, role: rol, esDueno: user.esDueno, impersonando: user.impersonando, tiendaNombre: user.tiendaNombre, foto: user.foto, permisos: user.permisos } : null);
+        setSessionUser(user ? { nombre: user.nombre, email: user.email, role: rol, esDueno: user.esDueno, impersonando: user.impersonando, tiendaNombre: user.tiendaNombre, foto: user.foto, permisos: user.permisos, tipoNegocio: user.tipoNegocio } : null);
         if (user) setMode(rol === 'vendedor' ? 'vendedor' : 'admin');
         if (rol === 'superadmin') setAdminSection('superadmin');
         if (rol === 'soporte') setAdminSection('soporte');
@@ -1897,16 +1902,16 @@ export function useDealFlowState() {
     completeLogin(user);
   }
 
-  async function registrar(nombre: string, negocio: string, email: string, password: string) {
+  async function registrar(nombre: string, negocio: string, email: string, password: string, tipo = 'ecommerce') {
     let usarApi = apiMode;
     if (!usarApi) {
       const me = await apiMe();
       if (me.available) { usarApi = true; setApiMode(true); }
     }
     if (!usarApi) { setLoginError('El registro solo está disponible en la app en vivo.'); return; }
-    const r = await apiRegistro(nombre.trim(), negocio.trim(), email.trim().toLowerCase(), password);
+    const r = await apiRegistro(nombre.trim(), negocio.trim(), email.trim().toLowerCase(), password, tipo);
     if (r.error || !r.user) { setLoginError(r.error || 'No pudimos crear tu cuenta.'); return; }
-    completeLogin({ nombre: r.user.nombre, email: r.user.email, role: 'vendedor', esDueno: true });
+    completeLogin({ nombre: r.user.nombre, email: r.user.email, role: 'vendedor', esDueno: true, tipoNegocio: r.user.tipoNegocio || tipo });
   }
 
   function logout() {
@@ -3052,9 +3057,9 @@ export function useDealFlowState() {
       location.reload(); // recarga con la tienda activa nueva
     });
   }
-  function crearTienda(nombre: string) {
+  function crearTienda(nombre: string, tipo = 'ecommerce') {
     toast('Creando tu tienda…', 'info', 2500);
-    void apiCrearTienda(nombre).then((r) => {
+    void apiCrearTienda(nombre, tipo).then((r) => {
       if (r.error) { toast(r.error, 'error', 6000); return; }
       location.reload(); // aterriza en la tienda nueva (pendiente de pago)
     });
@@ -4502,7 +4507,8 @@ export function useDealFlowState() {
     puede,
     apiMode,
     login: (email: string, password: string) => login(email, password),
-    registrar: (nombre: string, negocio: string, email: string, password: string) => registrar(nombre, negocio, email, password),
+    registrar: (nombre: string, negocio: string, email: string, password: string, tipo?: string) => registrar(nombre, negocio, email, password, tipo),
+    esRestaurante,
     logout,
     loginError,
     clearLoginError: () => setLoginError(''),

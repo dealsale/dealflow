@@ -12,13 +12,15 @@ function StoreSwitcher({ df }: { df: DealFlowState }) {
   const tiendas = df.misTiendas;
   const varias = tiendas.length > 1;
   const nuevaTienda = async () => {
+    // Tipo de negocio: trae su asistente y su menú (restaurante: domicilios y carta).
+    const restaurante = await confirmar({ titulo: 'Crear otro negocio', mensaje: '¿Qué tipo de negocio es?', aceptar: 'Restaurante', cancelar: 'Tienda online' });
     const nombre = await pedirTexto({
-      titulo: 'Crear otra tienda',
-      mensaje: 'Cada tienda extra tiene su propio número y catálogo, y cuesta $250.000/mes. ¿Cómo se va a llamar?',
-      placeholder: 'Ej: Urban Supply Medellín',
-      aceptar: 'Crear tienda',
+      titulo: restaurante ? 'Crear otro restaurante' : 'Crear otra tienda',
+      mensaje: 'Cada negocio extra tiene su propio número y catálogo, y cuesta $250.000/mes. ¿Cómo se va a llamar?',
+      placeholder: restaurante ? 'Ej: Asadero El Fogón' : 'Ej: Urban Supply Medellín',
+      aceptar: 'Crear',
     });
-    if (nombre && nombre.trim()) df.crearTienda(nombre.trim());
+    if (nombre && nombre.trim()) df.crearTienda(nombre.trim(), restaurante ? 'restaurante' : 'ecommerce');
   };
   return (
     <div style={{ position: 'relative' }}>

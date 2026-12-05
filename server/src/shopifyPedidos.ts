@@ -23,7 +23,7 @@ import { desempacar, corregirPacksAntiguos } from './packs.js';
 // Pedidos que ya entraron con packs contados como 1 unidad: se corrigen una vez al arrancar.
 setTimeout(corregirPacksAntiguos, 15_000);
 
-for (const col of ["shopify_id TEXT NOT NULL DEFAULT ''", "shopify_shop TEXT NOT NULL DEFAULT ''", "shopify_gid TEXT NOT NULL DEFAULT ''", "confirmacion TEXT NOT NULL DEFAULT ''", "shopify_fulfilled INTEGER NOT NULL DEFAULT 0", "confirmacion_error TEXT NOT NULL DEFAULT ''", "confirmacion_intentos INTEGER NOT NULL DEFAULT 0"]) {
+for (const col of ["shopify_id TEXT NOT NULL DEFAULT ''", "shopify_shop TEXT NOT NULL DEFAULT ''", "shopify_gid TEXT NOT NULL DEFAULT ''", "confirmacion TEXT NOT NULL DEFAULT ''", "shopify_fulfilled INTEGER NOT NULL DEFAULT 0", "confirmacion_error TEXT NOT NULL DEFAULT ''", "confirmacion_intentos INTEGER NOT NULL DEFAULT 0", "confirmacion_wamid TEXT NOT NULL DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE orders ADD COLUMN ${col}`); } catch { /* ya existe */ }
 }
 db.exec("CREATE INDEX IF NOT EXISTS idx_orders_shopify ON orders(store_id, shopify_id)");
@@ -230,7 +230,15 @@ export async function enviarConfirmacion(storeId: string, orderId: string): Prom
   const fallo = (motivo: string) => db.prepare("UPDATE orders SET confirmacion = 'fallo', confirmacion_error = ? WHERE id = ?").run(motivo.slice(0, 400), orderId);
   db.prepare("UPDATE leads SET asignado = 'Asistente (bot)', etiqueta = 'Venta', seguimiento_nivel = 3 WHERE id = ?").run(leadId);
 
-  const { puedeEscribirle, contarProactivo } = await import('./calidad.js');
+  const { puedeEscribirle, contarProactivo, frenoSpam, MOTIVO_SPAM } = await import('./calidad.js');
+  // Meta tiene frenado el número por spam: enviar ahora solo falla y alarga el castigo.
+  // Queda pendiente (sin gastar intentos) y sale sola cuando pase el freno.
+  if (frenoSpam(storeId)) {
+    const motivo = `Confirmación ${MOTIVO_SPAM}. Sale sola cuando pase.`;
+    db.prepare("UPDATE orders SET confirmacion = 'fallo', confirmacion_error = ? WHERE id = ?").run(motivo, orderId);
+    trazar(storeId, orderId, { etapa: 'pedido', nivel: 'warn', titulo: 'Confirmación en pausa', detalle: motivo });
+    return { ok: false, detalle: motivo };
+  }
   const permiso = puedeEscribirle(storeId, wa, leadId);
   if (!permiso.ok) { fallo(permiso.motivo || 'WhatsApp no permite escribirle a este número ahora.'); trazar(storeId, orderId, { etapa: 'pedido', nivel: 'warn', titulo: 'No se envió la confirmación por WhatsApp', detalle: permiso.motivo }); return { ok: false, detalle: permiso.motivo }; }
 
@@ -261,7 +269,8 @@ export async function enviarConfirmacion(storeId: string, orderId: string): Prom
   db.prepare('UPDATE orders SET confirmacion_intentos = confirmacion_intentos + 1 WHERE id = ?').run(orderId);
   if (r.ok) {
     contarProactivo(storeId, wa, 'confirmacion');
-    db.prepare("UPDATE orders SET confirmacion = 'esperando', confirmacion_error = '' WHERE id = ?").run(orderId);
+    // El wamid: si Meta avisa después que NO la entregó (p. ej. freno por spam), el pedido vuelve a «no enviada».
+    db.prepare("UPDATE orders SET confirmacion = 'esperando', confirmacion_error = '', confirmacion_wamid = ? WHERE id = ?").run(r.wamid || '', orderId);
   } else {
     registrarLog(storeId, 'warn', 'pedido', `${numDF}: no le llegó al cliente el resumen para confirmar (${(r.error || 'sin plantilla aprobada y fuera de las 24 h').slice(0, 160)}). Se reintenta solo; también puedes reenviarlo desde el pedido.`, leadId);
     fallo(pl ? `WhatsApp rechazó la plantilla: ${r.error || 'error desconocido'}`
@@ -727,7 +736,14 @@ async function reintentarConfirmaciones() {
   const filas = db.prepare(`SELECT id, store_id FROM orders WHERE confirmacion = 'fallo' AND confirmacion_intentos < 6 AND estado = 'Nuevo'
     AND COALESCE(effi_remision,'') = '' AND COALESCE(dropi_order_id,'') = '' AND COALESCE(guia,'') = '' AND COALESCE(tel,'') != ''
     AND created_at > datetime('now','-2 days') ORDER BY created_at LIMIT 40`).all() as { id: string; store_id: string }[];
+  const { frenoSpam } = await import('./calidad.js');
+  // Tras un freno por spam no se descarga todo de golpe: máximo 5 por tienda en cada vuelta (15 min).
+  const porTienda = new Map<string, number>();
   for (const f of filas) {
+    if (frenoSpam(f.store_id)) continue;
+    const n = (porTienda.get(f.store_id) || 0) + 1;
+    if (n > 5) continue;
+    porTienda.set(f.store_id, n);
     try { await enviarConfirmacion(f.store_id, f.id); } catch (e) { console.error('[confirmacion] reintento', e); }
     await new Promise((r) => setTimeout(r, 1500));
   }

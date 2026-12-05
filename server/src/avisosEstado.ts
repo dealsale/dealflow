@@ -182,7 +182,13 @@ async function enviarAviso(a: Fila): Promise<void> {
   }
 
   const { chatDelPedido, plantillaAprobada, PLANTILLA_GUIA } = await import('./avisoGuia.js');
-  const { puedeEscribirle, contarProactivo, frenoActivo, MOTIVO_FRENO } = await import('./calidad.js');
+  const { puedeEscribirle, contarProactivo, frenoActivo, MOTIVO_FRENO, frenoSpamHasta, MOTIVO_SPAM } = await import('./calidad.js');
+  // Meta frenó el número por spam: el aviso espera a que pase el freno (enviarlo ahora fallaría y lo alargaría).
+  const hastaSpam = frenoSpamHasta(storeId);
+  if (hastaSpam && !seguimiento) {
+    db.prepare('UPDATE avisos_estado SET proximo = ?, detalle = ? WHERE id = ?').run(hastaSpam, `Aviso ${MOTIVO_SPAM}.`, a.id as number);
+    return;
+  }
   // El seguimiento D+1/D+2 es opcional: si Meta bajó la calidad, no sale (los avisos de cambio de estado sí).
   if (seguimiento && frenoActivo(storeId)) return cerrar(a, 'omitido', `Seguimiento ${MOTIVO_FRENO}.`);
   const { sendWhatsappText, sendWhatsappTemplate } = await import('./wa.js');

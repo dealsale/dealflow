@@ -98,7 +98,7 @@ export function MobileDrawer({ df }: { df: DealFlowState }) {
           VENDOR_ITEMS.filter((m) => df.puedeVerSeccion(m.id)).map((m) => (
             <div key={m.id} onClick={() => df.go(m.id)} style={itemStyle(df.section === m.id)}>
               {icono(m.id)}
-              <span>{m.label}</span>
+              <span>{m.id === 'productos' && df.esRestaurante ? 'Carta' : m.label}</span>
               {m.id === 'pedidos' && df.hasNewOrders && (
                 <span style={{ marginLeft: 'auto', background: 'var(--df-warning-mid)', color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 7px' }}>
                   {df.newOrdersCount}
