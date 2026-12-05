@@ -73,6 +73,7 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
               <>
                 {item('resumen', <IconResumen />, 'Resumen')}
                 {item('productos', <IconProductos />, df.esRestaurante ? 'Carta' : 'Productos')}
+                {item('restaurante', <Icono nombre="moto" tam={17} grosor={1.8} />, 'Mi restaurante')}
                 {item('landings', <IconLandings />, 'Tienda en línea')}
                 {item('asistente', <IconAsistente />, 'Asistente')}
                 {item('whatsapp', <IconWhatsApp />, 'WhatsApp', df.waConnected && <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--df-brand-mid)' }} />)}
@@ -114,7 +115,7 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
                     {fila(aSection === 'planes', () => goA('planes'), <IconPlanes />, 'Planes', undefined, urlDe({ mode: 'admin', adminSection: 'planes' }))}
                     {fila(aSection === 'cuentas', () => goA('cuentas'), <IconCuentas />, 'Cuentas', undefined, urlDe({ mode: 'admin', adminSection: 'cuentas' }))}
                     {fila(aSection === 'cupones', () => goA('cupones'), <Icono nombre="cupon" tam={17} grosor={1.8} />, 'Cupones', undefined, urlDe({ mode: 'admin', adminSection: 'cupones' }))}
-                    {fila(aSection === 'biblioteca', () => goA('biblioteca'), <IconBiblioteca />, 'Biblioteca', undefined, urlDe({ mode: 'admin', adminSection: 'biblioteca' }))}
+                    {fila(aSection === 'tiendas', () => goA('tiendas'), <Icono nombre="tienda" tam={17} grosor={1.8} />, 'Tiendas y productos', undefined, urlDe({ mode: 'admin', adminSection: 'tiendas' }))}
                     </>}
                   </>
                 )}

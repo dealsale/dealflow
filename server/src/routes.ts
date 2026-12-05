@@ -417,7 +417,7 @@ api.get('/state', requireAuth, requireStore, async (req, res) => {
   const novTienda = novedadesPorPedido(sid);
   const orders = (db.prepare('SELECT * FROM orders WHERE store_id = ? ORDER BY numero DESC').all(sid) as Record<string, unknown>[]).map((o) => ({
     id: 'DF-' + o.numero, rowId: o.id, cliente: o.cliente, ciudad: o.ciudad, departamento: o.departamento || '', effiRemision: o.effi_remision || '', origen: o.origen || '', landingId: o.landing_id || '', landingNombre: o.landing_id ? nombreLanding(sid, String(o.landing_id)) : '', leadId: o.lead_id || '', guiaAviso: o.guia_aviso ? pj(String(o.guia_aviso), null) : null, tel: o.tel, direccion: o.direccion, cambioCliente: o.cambio_cliente ? pj(String(o.cambio_cliente), null) : null,
-    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at,
+    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
     items: itemsTienda.get(o.id as string) || [], novedad: novTienda.get(o.id as string) || null,
   }));
   // Resumen (sin todos los mensajes de cada chat): la carga inicial del panel no
@@ -655,7 +655,7 @@ api.get('/orders', requireAuth, requireStore, (req, res) => {
   const novs = novedadesPorPedido(sid);
   const orders = (db.prepare(`SELECT * FROM orders WHERE store_id = ? ${parcial ? 'AND v > ?' : ''} ORDER BY numero DESC`).all(...(parcial ? [sid, desde] : [sid])) as Record<string, unknown>[]).map((o) => ({
     id: 'DF-' + o.numero, rowId: o.id, cliente: o.cliente, ciudad: o.ciudad, departamento: o.departamento || '', effiRemision: o.effi_remision || '', origen: o.origen || '', landingId: o.landing_id || '', landingNombre: o.landing_id ? nombreLanding(sid, String(o.landing_id)) : '', leadId: o.lead_id || '', guiaAviso: o.guia_aviso ? pj(String(o.guia_aviso), null) : null, tel: o.tel, direccion: o.direccion, cambioCliente: o.cambio_cliente ? pj(String(o.cambio_cliente), null) : null,
-    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at,
+    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
     items: items.get(o.id as string) || [], novedad: novs.get(o.id as string) || null,
   }));
   res.json({ orders, v, total, parcial });
@@ -1198,6 +1198,20 @@ api.post('/pedidos-repetidos/:rowId/no-es', requireAuth, requireStore, requirePe
 });
 
 // ── Calidad del número de WhatsApp ──
+// ── Restaurante: barrios y domicilio, horario, pagos, tiempo estimado ──
+api.get('/restaurante', requireAuth, requireStore, async (req, res) => {
+  const r = await import('./restaurante.js');
+  const sid = req.user!.storeId!;
+  const cfg = r.cfgRestaurante(sid);
+  res.json({ cfg, ahora: r.estadoHorario(sid, cfg) });
+});
+api.put('/restaurante', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const r = await import('./restaurante.js');
+  const sid = req.user!.storeId!;
+  const cfg = r.guardarCfgRestaurante(sid, req.body || {});
+  res.json({ cfg, ahora: r.estadoHorario(sid, cfg) });
+});
+
 api.get('/calidad', requireAuth, requireStore, async (req, res) => {
   const { resumenCalidad } = await import('./calidad.js');
   res.json(resumenCalidad(req.user!.storeId!));
@@ -2787,43 +2801,6 @@ api.post('/leads/:id/reset', requireAuth, requireStore, (req, res) => {
 api.get('/plantillas', requireAuth, requireStore, async (req, res) => {
   const { listarPlantillas, TIPOS_NEGOCIO, tipoNegocio } = await import('./plantillas.js');
   res.json({ plantillas: listarPlantillas(req.user!.storeId!), tipos: TIPOS_NEGOCIO, tipo: tipoNegocio(req.user!.storeId!) });
-});
-
-api.post('/tipo-negocio', requireAuth, requireStore, requireOwner, async (req, res) => {
-  const r = (await import('./plantillas.js')).elegirTipoNegocio(req.user!.storeId!, String(req.body?.tipo || ''));
-  if ('error' in r) return res.status(400).json(r);
-  res.json(r);
-});
-
-api.post('/plantillas/:id/instalar', requireAuth, requireStore, requireOwner, async (req, res) => {
-  const { instalarPlantilla } = await import('./plantillas.js');
-  const force = !!(req.body && (req.body as { force?: boolean }).force);
-  const conservar = Array.isArray((req.body as { conservar?: unknown })?.conservar) ? ((req.body as { conservar: unknown[] }).conservar).map(String).slice(0, 200) : [];
-  const r = instalarPlantilla(req.user!.storeId!, req.params.id, force, conservar);
-  if (r.error) return res.status(r.yaInstalada ? 409 : 400).json({ error: r.error });
-  res.json({ ok: true });
-});
-
-api.get('/plantillas/:id/previa', requireAuth, requireStore, requireOwner, async (req, res) => {
-  const { previaV2 } = await import('./plantillas.js');
-  const { ID_V2 } = await import('./plantillaEcommerceV2.js');
-  if (req.params.id !== ID_V2) return res.json({ reemplazar: [], conservar: [], quitaInstrucciones: false, respetado: [] });
-  res.json(previaV2(req.user!.storeId!));
-});
-
-api.post('/plantillas/:id/restaurar', requireAuth, requireStore, requireOwner, async (req, res) => {
-  const { restaurarPlantilla } = await import('./plantillas.js');
-  const r = restaurarPlantilla(req.user!.storeId!, req.params.id);
-  if (r.error) return res.status(400).json({ error: r.error });
-  res.json({ ok: true });
-});
-
-api.post('/plantillas/:id/desinstalar', requireAuth, requireStore, requireOwner, async (req, res) => {
-  const { desinstalarPlantilla } = await import('./plantillas.js');
-  const borrarDatos = !!(req.body && (req.body as { borrarDatos?: boolean }).borrarDatos);
-  const r = desinstalarPlantilla(req.user!.storeId!, req.params.id, borrarDatos);
-  if (r.error) return res.status(400).json({ error: r.error });
-  res.json({ ok: true, borrados: r.borrados });
 });
 
 // ── Campañas con IA (producto → creativos → textos → publicar) ───────
@@ -4808,6 +4785,7 @@ api.delete('/admin/plans/:id', requireAuth, requireAdmin, (req, res) => {
 
 api.post('/admin/stores', requireAuth, requireAdmin, (req, res) => {
   const { nombre, correo, plan = PLAN_UNICO, password } = req.body || {};
+  const tipo = String(req.body?.tipo) === 'restaurante' ? 'restaurante' : 'ecommerce';
   if (!nombre?.trim() || !correo?.trim() || !password) return res.status(400).json({ error: 'Faltan el nombre de la tienda, el correo o la contraseña.' });
   const email = String(correo).toLowerCase().trim();
   if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) return res.status(409).json({ error: 'Ya existe una cuenta con ese correo.' });
@@ -4820,7 +4798,8 @@ api.post('/admin/stores', requireAuth, requireAdmin, (req, res) => {
   // Dueño marcado desde el inicio (entrar a la tienda y la multi-tienda lo buscan aquí).
   db.prepare('UPDATE stores SET owner_user_id = ? WHERE id = ?').run(duenoId, storeId);
   db.prepare('INSERT INTO whatsapp (store_id) VALUES (?)').run(storeId);
-  void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId)).catch(() => {});
+  db.prepare('UPDATE stores SET tipo_negocio = ? WHERE id = ?').run(tipo, storeId);
+  void import('./plantillas.js').then((p) => p.preinstalarPlantilla(storeId, tipo)).catch(() => {});
   db.prepare('INSERT INTO assistants (store_id) VALUES (?)').run(storeId);
   res.json({ storeId });
 });
@@ -5225,7 +5204,7 @@ api.get('/superadmin/stores', requireAuth, requireAdmin, (req, res) => {
   const soloVisibles = req.user!.role !== 'SUPERADMIN' ? ' AND COALESCE(oculta,0) = 0' : '';
   const stores = (db.prepare(`SELECT * FROM stores WHERE id != ?${soloVisibles} ORDER BY created_at`).all(MASTER_STORE_ID) as Record<string, unknown>[]).map((s) => {
     const ventas = ventasDelMes(String(s.id));
-    return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas, activa: !!s.activa, oculta: !!s.oculta };
+    return { id: s.id, tienda: s.nombre, correo: s.correo, plan: s.plan, ventas, activa: !!s.activa, oculta: !!s.oculta, tipo: String(s.tipo_negocio || '') || 'ecommerce' };
   });
   res.json({ stores });
 });
@@ -5550,28 +5529,54 @@ api.post('/academy/progreso/:leccionId', requireAuth, (req, res) => {
   res.json({ ok: true, completado: !!completado });
 });
 
-// ── Biblioteca de productos (superadmin) ─────────────────────────────
-api.get('/superadmin/biblioteca', requireAuth, requireAdmin, async (_req, res) => {
-  const { listarBibliotecaAdmin } = await import('./biblioteca.js');
-  res.json({ productos: listarBibliotecaAdmin() });
-});
-
-// Lista los productos de una tienda (para elegir cuál clonar a la biblioteca).
-api.get('/superadmin/stores/:storeId/products', requireAuth, requireAdmin, (req, res) => {
-  if (tiendaVedada(req, req.params.storeId)) return res.status(404).json({ error: 'Tienda no encontrada.' });
-  const rows = db.prepare('SELECT id, nombre, precio, tipo FROM products WHERE store_id = ? ORDER BY created_at').all(req.params.storeId) as
+// ── Tiendas y productos (admin y superadmin) ─────────────────────────
+// Ver una tienda con sus productos y su asistente; enviar un producto o copiar el asistente a otra.
+api.get('/superadmin/stores/:storeId/products', requireAuth, requireAdmin, async (req, res) => {
+  const sid = req.params.storeId;
+  const s = db.prepare('SELECT id, nombre, correo, plan, activa, tipo_negocio, created_at FROM stores WHERE id = ? AND id != ?').get(sid, MASTER_STORE_ID) as Record<string, unknown> | undefined;
+  if (!s || tiendaVedada(req, sid)) return res.status(404).json({ error: 'Tienda no encontrada.' });
+  const { fotoDeProducto } = await import('./biblioteca.js');
+  const rows = db.prepare('SELECT id, nombre, precio, tipo FROM products WHERE store_id = ? ORDER BY created_at').all(sid) as
     { id: string; nombre: string; precio: number; tipo: string }[];
-  res.json({ productos: rows });
+  const a = db.prepare('SELECT nombre, instrucciones, reglas, estilo, plantilla_id FROM assistants WHERE store_id = ?').get(sid) as { nombre: string; instrucciones: string; reglas: string; estilo: string; plantilla_id: string } | undefined;
+  const pedidos = (db.prepare('SELECT COUNT(*) n FROM orders WHERE store_id = ?').get(sid) as { n: number }).n;
+  res.json({
+    productos: rows.map((p) => ({ ...p, foto: fotoDeProducto(p.id) })),
+    tienda: { id: s.id, nombre: s.nombre, correo: s.correo, plan: s.plan, activa: !!s.activa, tipo: String(s.tipo_negocio || '') || 'ecommerce', creada: s.created_at, pedidos },
+    asistente: { nombre: a?.nombre || '', reglas: pj<unknown[]>(a?.reglas || '[]', []).length, instrucciones: !!(a?.instrucciones || '').trim(), estilo: !!(a?.estilo || '').trim() && (a?.estilo || '') !== '{}', plantilla: !!a?.plantilla_id },
+  });
 });
 
-api.post('/superadmin/biblioteca/from-product', requireAuth, requireAdmin, async (req, res) => {
-  const { agregarProductoABiblioteca } = await import('./biblioteca.js');
-  const { productId, gratis, precioImportacion, editable } = req.body || {};
-  const dueña = db.prepare('SELECT store_id FROM products WHERE id = ?').get(String(productId || '')) as { store_id: string } | undefined;
-  if (dueña && tiendaVedada(req, dueña.store_id)) return res.status(404).json({ error: 'Producto no encontrado.' });
-  const r = agregarProductoABiblioteca(String(productId || ''), { gratis: !!gratis, precioImportacion: Number(precioImportacion) || 0, editable: editable !== false });
-  if ('error' in r) return res.status(400).json({ error: r.error });
-  res.json(r);
+api.post('/superadmin/products/:id/copiar', requireAuth, requireAdmin, async (req, res) => {
+  const destino = String(req.body?.storeId || '');
+  const p = db.prepare('SELECT store_id, nombre FROM products WHERE id = ?').get(req.params.id) as { store_id: string; nombre: string } | undefined;
+  if (!p || tiendaVedada(req, p.store_id)) return res.status(404).json({ error: 'Producto no encontrado.' });
+  const d = db.prepare('SELECT id, nombre FROM stores WHERE id = ? AND id != ?').get(destino, MASTER_STORE_ID) as { id: string; nombre: string } | undefined;
+  if (!d || tiendaVedada(req, destino)) return res.status(404).json({ error: 'Elige la tienda a la que va el producto.' });
+  const r = (await import('./biblioteca.js')).copiarProductoATienda(req.params.id, destino);
+  if ('error' in r) return res.status(400).json(r);
+  registrarAccionEquipo(req.user!.email, `Envió el producto «${p.nombre}» a la tienda ${d.nombre}`);
+  res.json({ ok: true, productId: r.productId });
+});
+
+// Copia la configuración del asistente (nombre, instrucciones, reglas, estilo, información del negocio,
+// preguntas frecuentes y plantilla). No copia la clave de IA ni el seguimiento: eso lo decide cada dueño.
+api.post('/superadmin/stores/:id/copiar-asistente', requireAuth, requireAdmin, (req, res) => {
+  const origen = req.params.id;
+  const destino = String(req.body?.destino || '');
+  if (origen === destino) return res.status(400).json({ error: 'Elige otra tienda.' });
+  const o = db.prepare('SELECT id, nombre, tipo_negocio FROM stores WHERE id = ? AND id != ?').get(origen, MASTER_STORE_ID) as { id: string; nombre: string; tipo_negocio: string } | undefined;
+  const d = db.prepare('SELECT id, nombre, tipo_negocio FROM stores WHERE id = ? AND id != ?').get(destino, MASTER_STORE_ID) as { id: string; nombre: string; tipo_negocio: string } | undefined;
+  if (!o || tiendaVedada(req, origen)) return res.status(404).json({ error: 'Tienda no encontrada.' });
+  if (!d || tiendaVedada(req, destino)) return res.status(404).json({ error: 'Elige la tienda que recibe el asistente.' });
+  if ((o.tipo_negocio || 'ecommerce') !== (d.tipo_negocio || 'ecommerce')) return res.status(400).json({ error: 'Las dos tiendas deben ser del mismo tipo (tienda online o restaurante).' });
+  const a = db.prepare('SELECT * FROM assistants WHERE store_id = ?').get(origen) as Record<string, string> | undefined;
+  if (!a) return res.status(400).json({ error: 'Esta tienda todavía no tiene asistente configurado.' });
+  db.prepare('INSERT OR IGNORE INTO assistants (store_id) VALUES (?)').run(destino);
+  db.prepare(`UPDATE assistants SET nombre = ?, instrucciones = ?, reglas = ?, estilo = ?, plantilla_id = ?, plantilla_version = ?, plantilla_metodo = ?, plantilla_reglas = ?, plantilla_estilo = ? WHERE store_id = ?`)
+    .run(a.nombre ?? '', a.instrucciones ?? '', a.reglas ?? '[]', a.estilo ?? '', a.plantilla_id ?? '', a.plantilla_version ?? '', a.plantilla_metodo ?? '', a.plantilla_reglas ?? '[]', a.plantilla_estilo ?? '{}', destino);
+  registrarAccionEquipo(req.user!.email, `Copió el asistente de ${o.nombre} a ${d.nombre}`);
+  res.json({ ok: true });
 });
 
 // Entrar a la "Biblioteca de productos" para crear/editar con el editor completo:
@@ -5582,54 +5587,6 @@ api.post('/superadmin/biblioteca/entrar', requireAuth, requireAdmin, (req, res) 
   if (!dueno) return res.status(500).json({ error: 'No pudimos preparar la biblioteca.' });
   setAuthCookie(res, { id: dueno.id, email: dueno.email, nombre: dueno.nombre, role: 'VENDEDOR', storeId: dueno.store_id, imp: req.user!.id }, req.hostname);
   res.json({ ok: true });
-});
-
-api.patch('/superadmin/biblioteca/:id', requireAuth, requireAdmin, async (req, res) => {
-  const { actualizarLibraryProduct } = await import('./biblioteca.js');
-  const { nombre, gratis, precioImportacion, activo, editable } = req.body || {};
-  const r = actualizarLibraryProduct(req.params.id, {
-    nombre: typeof nombre === 'string' ? nombre : undefined,
-    gratis: typeof gratis === 'boolean' ? gratis : undefined,
-    precioImportacion: typeof precioImportacion === 'number' ? precioImportacion : undefined,
-    activo: typeof activo === 'boolean' ? activo : undefined,
-    editable: typeof editable === 'boolean' ? editable : undefined,
-  });
-  if (!r.ok) return res.status(404).json({ error: 'Producto de biblioteca no encontrado.' });
-  res.json({ ok: true });
-});
-
-api.delete('/superadmin/biblioteca/:id', requireAuth, requireAdmin, async (req, res) => {
-  const { eliminarLibraryProduct } = await import('./biblioteca.js');
-  eliminarLibraryProduct(req.params.id);
-  res.json({ ok: true });
-});
-
-// Editar un producto de la biblioteca con el editor completo: lo hace editable
-// (materializa el snapshot en la tienda master si hace falta), impersona la master
-// y devuelve el id del producto para abrirlo.
-api.post('/superadmin/biblioteca/:id/editar', requireAuth, requireAdmin, async (req, res) => {
-  const { materializarLibraryEnMaster } = await import('./biblioteca.js');
-  const r = materializarLibraryEnMaster(req.params.id);
-  if ('error' in r) return res.status(400).json({ error: r.error });
-  asegurarMasterStore();
-  const dueno = duenoMasterStore();
-  if (!dueno) return res.status(500).json({ error: 'No pudimos preparar la biblioteca.' });
-  setAuthCookie(res, { id: dueno.id, email: dueno.email, nombre: dueno.nombre, role: 'VENDEDOR', storeId: dueno.store_id, imp: req.user!.id }, req.hostname);
-  res.json({ ok: true, productId: r.productId });
-});
-
-// Enviar un producto de la biblioteca directamente a una tienda (clonarlo ahí).
-api.post('/superadmin/biblioteca/:id/enviar-a-tienda', requireAuth, requireAdmin, async (req, res) => {
-  const { getLibraryProduct, importarLibraryEnTienda } = await import('./biblioteca.js');
-  const storeId = String(req.body?.storeId || '');
-  if (!storeId) return res.status(400).json({ error: 'Elige la tienda destino.' });
-  const existe = db.prepare('SELECT id FROM stores WHERE id = ?').get(storeId);
-  if (!existe || tiendaVedada(req, storeId)) return res.status(404).json({ error: 'La tienda destino no existe.' });
-  const lib = getLibraryProduct(req.params.id);
-  if (!lib) return res.status(404).json({ error: 'Producto de biblioteca no encontrado.' });
-  const r = importarLibraryEnTienda(req.params.id, storeId, true); // admin: se envía como adquirido
-  if ('error' in r) return res.status(400).json({ error: r.error });
-  res.json({ ok: true, productId: r.productId });
 });
 
 // ── Biblioteca de productos (tienda cliente) ─────────────────────────

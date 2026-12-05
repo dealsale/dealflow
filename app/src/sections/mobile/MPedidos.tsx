@@ -70,7 +70,7 @@ export function MPedidos({ df }: { df: DealFlowState }) {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 12, color: 'var(--df-text-muted)' }}>{o.id}</span>
-              <span style={o.pillStyle}>{o.estado}</span>
+              <span style={o.pillStyle}>{o.estadoLabel}</span>
               <div style={{ flex: 1 }} />
               <span style={{ color: 'var(--df-text-faint)', fontSize: 11.5, whiteSpace: 'nowrap' }}>{fechaCorta(o.fecha)}{o.hora ? ' · ' + o.hora : ''}</span>
             </div>

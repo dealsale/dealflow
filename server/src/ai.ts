@@ -4,6 +4,7 @@ import { pedirClaude, modeloClaude, HERRAMIENTAS_BOT, MECANICA_HERRAMIENTAS, aHe
 import { elegirMensaje, mensajesDe } from './mensajesIniciales.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { trazar } from './trazabilidad.js';
+import * as restaurante from './restaurante.js';
 import { idsDeItem, separarVariantes, variantesBase, emparejarItem, verificarVariante } from './emparejar.js';
 import { revisarTotal, preciosDeProducto, tablaPrecios } from './precios.js';
 import { resolverNombreCliente, nombreValido, limpiarNombre } from './nombres.js';
@@ -661,9 +662,12 @@ MENSAJE INICIAL YA ENVIADO: si en el historial ves la presentación del producto
 Estás chateando por WhatsApp; sin inventar productos ni precios que no estén en el catálogo. ${frase}. Para el pedido usa SIEMPRE el nombre y apellido que el cliente te ESCRIBA (pídeselo si no lo ha dado); nunca uses el nombre de perfil, un correo, un número ni un apodo como nombre del pedido.
 ${estiloDirectiva(assistant?.estilo)}
 ${directivaIdioma(storeId)}${personalizacionDirectiva(assistant?.estilo)}`;
-  const system = `${cabeza(fraseNombre)}
+  // Restaurante: sus datos (barrios, horario, pagos) y su forma de registrar el pedido (sin departamento ni transportadora).
+  const esRest = restaurante.esRestaurante(storeId);
+  const datosRest = esRest ? restaurante.contextoBot(storeId) : '';
+  const system = `${cabeza(fraseNombre)}${datosRest}
 
-${MECANICA_MARCADORES}`;
+${esRest ? restaurante.MECANICA_RESTAURANTE : MECANICA_MARCADORES}`;
 
   const nombreMedia = (tipo: string) =>
     tipo === 'audio' ? 'una nota de voz' : tipo === 'image' ? 'una imagen' : tipo === 'video' ? 'un video' : 'un archivo';
@@ -865,10 +869,10 @@ ${MECANICA_MARCADORES}`;
         : '';
       const r = await pedirClaude({
         storeId, tipo: 'respuesta', leadId, key: ia.key, modelo: ia.model,
-        sistemaEstable: `${aHerramientas(cabeza('El nombre de perfil del cliente (si se conoce) va al final, en «DATOS DE ESTE CHAT»'))}\n\n${MECANICA_HERRAMIENTAS}`,
+        sistemaEstable: `${aHerramientas(cabeza('El nombre de perfil del cliente (si se conoce) va al final, en «DATOS DE ESTE CHAT»') + datosRest)}\n\n${esRest ? restaurante.MECANICA_HERRAMIENTAS_RESTAURANTE : MECANICA_HERRAMIENTAS}`,
         sistemaVariable: `DATOS DE ESTE CHAT: ${fraseNombre}.${aHerramientas(memoriaCliente + novedadTxt + envioTxt + pendTxt + confTxt + cambioTxt + cancTxt)}${noLoPuedeAbrir}`,
         mensajes: ordenarTurnos(mensajes, `[Nota del sistema, no es un mensaje del cliente] Lo último que escribió el cliente fue: «${String(ultimo?.texto || '').replace(/\s+/g, ' ').slice(0, 300)}». Respóndele ahora, sin repetir lo que ya le dijiste.`),
-        herramientas: HERRAMIENTAS_BOT,
+        herramientas: esRest ? HERRAMIENTAS_BOT.map((h) => (h.name === 'registrar_pedido' ? restaurante.HERRAMIENTA_PEDIDO_RESTAURANTE as typeof h : h)) : HERRAMIENTAS_BOT,
         // El tope deja espacio de sobra al razonamiento: se cobra lo que se usa, no el tope.
         maxTokens: 8000, esfuerzo: modeloClaude(ia.model).esfuerzoChat, timeoutMs: 45_000,
       });
@@ -879,7 +883,7 @@ ${MECANICA_MARCADORES}`;
         return;
       }
       for (const u of r.usos) {
-        if (u.nombre === 'registrar_pedido') pedidoHerramienta = innerDesdeHerramienta(u.datos);
+        if (u.nombre === 'registrar_pedido') pedidoHerramienta = esRest ? restaurante.innerDesdeHerramientaRestaurante(u.datos) : innerDesdeHerramienta(u.datos);
         else if (u.nombre === 'enviar_fotos') fotosHerramienta = `${String(u.datos.producto || '')} ${String(u.datos.color || '')}`.trim();
         else if (u.nombre === 'pasar_a_humano') humanoHerramienta = true;
       }
@@ -1083,7 +1087,7 @@ function rellenar(texto: string, lead: { nombre?: string; tel?: string }): strin
 function limpiarValor(v: string): string {
   return v.replace(/\\+/g, '').replace(/^[\s"'`{}[\]]+|[\s"'`{}[\]]+$/g, '').trim();
 }
-function campoPedido(s: string, k: string): string {
+export function campoPedido(s: string, k: string): string {
   // Primero el valor entre comillas (tolera el # de las direcciones colombianas),
   // y si no, hasta el siguiente ';'.
   const q = s.match(new RegExp(k + '\\s*[:=]\\s*"([^"]+)"', 'i'));
@@ -1336,7 +1340,7 @@ type ResultadoPedido = 'creado' | 'actualizado' | 'igual' | 'invalido' | 'pregun
  * El celular del pedido, SOLO si el cliente lo escribió en la conversación (o dijo que es
  * el mismo de WhatsApp). Devuelve 10 dígitos o '' si la IA lo inventó o no hay ninguno.
  */
-function celularVerificado(leadId: string, valor: string, telLead: string): string {
+export function celularVerificado(leadId: string, valor: string, telLead: string): string {
   const escritos = (db.prepare("SELECT texto FROM messages WHERE lead_id = ? AND de = 'cliente' AND TRIM(COALESCE(texto,'')) != ''").all(leadId) as { texto: string }[]).map((m) => m.texto);
   const deLead = String(telLead || '').replace(/\D/g, '').slice(-10);
   // "el mismo", "este número", "el de WhatsApp": vale el número del chat (si es un celular).
@@ -1359,6 +1363,8 @@ function celularVerificado(leadId: string, valor: string, telLead: string): stri
   return '';
 }
 export async function crearPedido(storeId: string, lead: { id: string; nombre: string; tel: string }, inner: string, productRows: Record<string, unknown>[], destino: string, pn?: string): Promise<ResultadoPedido> {
+  // Restaurante: su propio pedido (barrio, domicilio, forma de pago; sin departamento ni transportadora).
+  if (restaurante.esRestaurante(storeId)) return restaurante.crearPedidoRestaurante(storeId, lead, inner, productRows, destino, pn);
   // El nombre que el cliente ESCRIBIÓ manda sobre el de perfil (apodos, correos, emojis…).
   let cliente = resolverNombreCliente(lead.id, campoPedido(inner, 'cliente'), lead.nombre);
   // BLINDAJE DEL NOMBRE: nunca un número, correo ni apodo. Si no hay uno válido, se toma

@@ -401,6 +401,10 @@ export interface ApiOrder {
   bodegaId?: string;
   guiaProveedor?: { estado: string; at: string; detalle: string } | null;
   estadoWoo?: string;
+  barrio?: string;
+  pago?: string;
+  domicilio?: number;
+  entrega?: string;
   effiRemision?: string;
   origen?: string;
   landingId?: string;
@@ -675,12 +679,12 @@ export interface Plantilla {
 }
 /** Plantilla activa en el asistente (su método y reglas van aparte de lo de la tienda). */
 export interface PlantillaActiva { id: string; nombre: string; version: string; metodo: string; reglas: string[] }
-export const apiPlantillas = () => req<{ plantillas: Plantilla[] }>('/api/plantillas', 'GET');
-export const apiInstalarPlantilla = (id: string, force = false, conservar: string[] = []) => req<{ ok: true; reglasConservadas?: number; reglasQuitadas?: number; estiloRespetado?: string[] }>(`/api/plantillas/${id}/instalar`, 'POST', force || conservar.length ? { force, conservar } : undefined);
+
+
 export interface PreviaPlantilla { reemplazar: string[]; conservar: string[]; quitaInstrucciones: boolean; respetado: string[] }
-export const apiPreviaPlantilla = (id: string) => req<PreviaPlantilla>(`/api/plantillas/${id}/previa`, 'GET');
-export const apiRestaurarPlantilla = (id: string) => req<{ ok: true }>(`/api/plantillas/${id}/restaurar`, 'POST');
-export const apiDesinstalarPlantilla = (id: string, borrarDatos: boolean) => req<{ ok: true; borrados?: number }>(`/api/plantillas/${id}/desinstalar`, 'POST', { borrarDatos });
+
+
+
 
 // ── Multi-tienda por cuenta ──
 export interface MiTienda { id: string; nombre: string; activa: boolean; estado: string; bloqueada: boolean }
@@ -841,7 +845,7 @@ export const apiRolBorrar = (id: string) => req<{ ok: true }>(`/api/team/roles/$
 export const apiTeamDelete = (id: string) => req<{ ok: true }>(`/api/team/${id}`, 'DELETE');
 
 export const apiAdminOverview = () => req<{ stores: AdminStore[]; plans: AdminPlan[] }>('/api/admin/overview', 'GET');
-export const apiCreateStore = (b: { nombre: string; correo: string; password: string; plan: string }) =>
+export const apiCreateStore = (b: { nombre: string; correo: string; password: string; plan: string; tipo?: string }) =>
   req<{ storeId: string }>('/api/admin/stores', 'POST', b);
 export const apiToggleStore = (id: string, activa: boolean) => req<{ ok: true }>(`/api/admin/stores/${id}`, 'PATCH', { activa });
 export const apiTogglePremiumTema = (id: string, temaPremium: boolean) => req<{ ok: true }>(`/api/admin/stores/${id}`, 'PATCH', { temaPremium });
@@ -998,7 +1002,7 @@ export const apiRefrescarPlantillaMeta = (id: string) =>
 
 // ── Superadmin ──
 export interface SuperStore {
-  id: string; tienda: string; correo: string; plan: string; ventas: number; activa: boolean; oculta: boolean;
+  id: string; tienda: string; correo: string; plan: string; ventas: number; activa: boolean; oculta: boolean; tipo?: string;
 }
 export const apiSuperStores = () => req<{ stores: SuperStore[] }>('/api/superadmin/stores', 'GET');
 export const apiToggleHideStore = (id: string, oculta: boolean) => req<{ ok: true }>(`/api/superadmin/stores/${id}/hide`, 'PATCH', { oculta });
@@ -1070,25 +1074,20 @@ export const apiProductoDF = (id: string, b: Partial<Omit<ProductoDFAdmin, 'id'>
 export const apiAjusteBilleteraDF = (storeId: string, monto: number, motivo: string) => req<{ ok: true; saldo: number }>('/api/superadmin/bodega-df/billetera', 'POST', { storeId, monto, motivo });
 export const apiResolverRetiroDF = (id: string, estado: 'pagado' | 'rechazado', nota: string) => req<{ ok: true }>(`/api/superadmin/bodega-df/retiros/${encodeURIComponent(id)}`, 'POST', { estado, nota });
 export const apiDespacharDFAdmin = (storeId: string, id: string) => req<{ ok: true; guia: string }>(`/api/superadmin/bodega-df/pedidos/${encodeURIComponent(storeId)}/${encodeURIComponent(id)}/despachar`, 'POST');
-export interface LibraryAdminItem {
-  id: string; nombre: string; precio: number; gratis: boolean; precioImportacion: number; activo: boolean; editable: boolean; portada: string | null; importos: number;
+export interface SuperStoreProduct { id: string; nombre: string; precio: number; tipo: string; foto: string | null }
+export interface DetalleTiendaAdmin {
+  productos: SuperStoreProduct[];
+  tienda: { id: string; nombre: string; correo: string; plan: string; activa: boolean; tipo: string; creada: string; pedidos: number };
+  asistente: { nombre: string; reglas: number; instrucciones: boolean; estilo: boolean; plantilla: boolean };
 }
-export interface SuperStoreProduct { id: string; nombre: string; precio: number; tipo: string }
 
 export const apiBiblioteca = () => req<{ productos: LibraryItem[] }>('/api/biblioteca', 'GET');
 export const apiImportarBiblioteca = (id: string) => req<{ ok?: true; productId?: string; requierePago?: boolean; precio?: number }>(`/api/biblioteca/${id}/importar`, 'POST');
 export const apiCheckoutBiblioteca = (id: string) => req<{ url: string }>(`/api/biblioteca/${id}/checkout`, 'POST');
 
-export const apiSuperBiblioteca = () => req<{ productos: LibraryAdminItem[] }>('/api/superadmin/biblioteca', 'GET');
-export const apiSuperStoreProducts = (storeId: string) => req<{ productos: SuperStoreProduct[] }>(`/api/superadmin/stores/${storeId}/products`, 'GET');
-export const apiSuperBibliotecaFromProduct = (productId: string, gratis: boolean, precioImportacion: number, editable: boolean) =>
-  req<{ id: string }>('/api/superadmin/biblioteca/from-product', 'POST', { productId, gratis, precioImportacion, editable });
-export const apiSuperBibliotecaPatch = (id: string, patch: { nombre?: string; gratis?: boolean; precioImportacion?: number; activo?: boolean; editable?: boolean }) =>
-  req<{ ok: true }>(`/api/superadmin/biblioteca/${id}`, 'PATCH', patch);
-export const apiSuperBibliotecaDelete = (id: string) => req<{ ok: true }>(`/api/superadmin/biblioteca/${id}`, 'DELETE');
-export const apiSuperBibliotecaEditar = (id: string) => req<{ ok: true; productId: string }>(`/api/superadmin/biblioteca/${id}/editar`, 'POST');
-export const apiSuperBibliotecaEnviarATienda = (id: string, storeId: string) =>
-  req<{ ok: true; productId: string }>(`/api/superadmin/biblioteca/${id}/enviar-a-tienda`, 'POST', { storeId });
+export const apiSuperStoreProducts = (storeId: string) => req<DetalleTiendaAdmin>(`/api/superadmin/stores/${encodeURIComponent(storeId)}/products`, 'GET');
+export const apiCopiarProducto = (productId: string, storeId: string) => req<{ ok: true; productId: string }>(`/api/superadmin/products/${encodeURIComponent(productId)}/copiar`, 'POST', { storeId });
+export const apiCopiarAsistente = (origen: string, destino: string) => req<{ ok: true }>(`/api/superadmin/stores/${encodeURIComponent(origen)}/copiar-asistente`, 'POST', { destino });
 
 export const apiCreatePlan = (b: PlanEditable & { nombre: string; precio: number; features: string[] }) => req<{ id: string }>('/api/admin/plans', 'POST', b);
 export const apiUpdatePlan = (id: string, b: PlanEditable) =>
@@ -1715,8 +1714,8 @@ export const apiNoEsRepetido = (rowId: string) => req<{ ok: boolean }>(`/api/ped
 
 // ── Tipo de negocio (la plantilla viene preinstalada) ──
 export interface TipoNegocio { id: string; nombre: string; descripcion: string; disponible: boolean; plantilla: string; color: string }
-export const apiTiposNegocio = () => req<{ plantillas: Plantilla[]; tipos: TipoNegocio[]; tipo: string }>('/api/plantillas', 'GET');
-export const apiElegirTipoNegocio = (tipo: string) => req<{ ok: true }>('/api/tipo-negocio', 'POST', { tipo });
+
+
 
 // ── Envíos DealFlow (integración de envíos de DealFlow) ──
 export interface OrigenEnviosDF { nombre: string; empresa: string; telefono: string; email: string; direccion: string; referencia: string; departamento: string; ciudad: string; nit: string }
@@ -1732,3 +1731,22 @@ export const apiDesactivarEnviosDF = () => req<{ ok: true }>('/api/envios-df/des
 export const apiOrigenEnviosDF = (origen: Partial<OrigenEnviosDF>, paquete: Partial<PaqueteEnviosDF>) => req<{ ok: true }>('/api/envios-df/origen', 'PUT', { origen, paquete });
 export const apiCotizarEnviosDF = (rowId: string) => req<{ ciudad: string; tarifas: TarifaEnviosDF[]; noDisponibles: { nombre: string; motivo: string }[]; saldo: number; cod: boolean }>(`/api/orders/${rowId}/envios-df/cotizar`, 'POST');
 export const apiDespacharEnviosDF = (rowId: string, tarifaId: string) => req<{ ok: true; guia: string }>(`/api/orders/${rowId}/envios-df/despachar`, 'POST', { tarifaId });
+
+// ── Restaurante: barrios con el valor del domicilio, horario, pagos y tiempo estimado ──
+export type DiaRestaurante = 'lun' | 'mar' | 'mie' | 'jue' | 'vie' | 'sab' | 'dom';
+export interface CfgRestaurante {
+  ciudad: string;
+  departamento: string;
+  zonas: { barrio: string; valor: number }[];
+  /** Valor para barrios que no están en la lista. null = no se llega (el chat pasa a una persona). */
+  otrosBarrios: number | null;
+  usarHorario: boolean;
+  horario: Record<DiaRestaurante, { abierto: boolean; abre: string; cierra: string }>;
+  pagos: string[];
+  tiempo: string;
+  pedidoMinimo: number;
+  recoger: boolean;
+}
+export interface EstadoRestaurante { cfg: CfgRestaurante; ahora: { abierto: boolean; abre: string } }
+export const apiRestaurante = () => req<EstadoRestaurante>('/api/restaurante', 'GET');
+export const apiGuardarRestaurante = (cfg: CfgRestaurante) => req<EstadoRestaurante>('/api/restaurante', 'PUT', cfg);

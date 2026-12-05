@@ -114,7 +114,7 @@ export function Pedidos({ df }: { df: DealFlowState }) {
             {th('Cliente', ['cliente', 'cliente'])}
             {th('Productos')}
             {th('Total', ['menor', 'mayor'], 'right')}
-            {th('Despacho')}
+            {th(df.esRestaurante ? 'Entrega' : 'Despacho')}
             {th('Estado guía')}
             <span />
           </div>
@@ -188,11 +188,25 @@ function Fila({ o, modo, repetido = 0, motivo = '' }: { o: DecoratedOrder; modo:
       ) : <span style={{ color: 'var(--df-text-faint)' }}>Sin despachar</span>}
     </div>
   );
+  // Restaurante: en vez del despacho, barrio y pago, con el botón del siguiente paso (Preparar → Enviar → Entregado).
+  const entregaRest = o.restaurante && (
+    <div style={{ minWidth: 0, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'flex-start' }}>
+      <div style={{ ...celda, color: 'var(--df-text-body)', fontWeight: 600, maxWidth: '100%' }} title={o.nota || ''}>
+        {o.entrega === 'recoger' ? 'Recoge en el local' : o.barrio || o.direccion || 'Domicilio'}{o.pago ? ` · ${o.pago}` : ''}
+      </div>
+      {o.pasoRest && (
+        <button
+          onClick={(e) => { e.stopPropagation(); o.setEstado(o.pasoRest!.estado); }}
+          style={{ border: 'none', borderRadius: 8, padding: '5px 12px', fontFamily: 'inherit', fontSize: 12, fontWeight: 800, cursor: 'pointer', background: 'var(--df-brand)', color: '#fff' }}
+        >{o.pasoRest.label}</button>
+      )}
+    </div>
+  );
   // Estado de la guía (solo lectura): lo sincroniza Effi/Dropi. A mano, dentro del pedido.
-  const detalle = textoGuia(o);
+  const detalle = o.restaurante ? '' : textoGuia(o);
   const estado = (
     <div style={{ minWidth: 0 }} title={o.estadoWoo ? `Transportadora: ${o.estadoWoo}` : undefined}>
-      <span className="df-estado-pill" style={{ ...o.pillStyle, overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%', verticalAlign: 'middle' }}>{o.estado}</span>
+      <span className="df-estado-pill" style={{ ...o.pillStyle, overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%', verticalAlign: 'middle' }}>{o.estadoLabel}</span>
       {detalle && <div style={{ ...celda, fontSize: 11.5, color: 'var(--df-text-muted)', marginTop: 4 }}>{detalle}</div>}
     </div>
   );
@@ -216,7 +230,7 @@ function Fila({ o, modo, repetido = 0, motivo = '' }: { o: DecoratedOrder; modo:
         {cliente}
         {productos}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 10, borderTop: '1px solid var(--df-border)' }}>
-          <div style={{ flex: 1, minWidth: 0 }}>{despacho}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>{entregaRest || despacho}</div>
           <div style={{ flexShrink: 0, maxWidth: '45%' }}>{estado}</div>
           {borrar}
         </div>
@@ -229,7 +243,7 @@ function Fila({ o, modo, repetido = 0, motivo = '' }: { o: DecoratedOrder; modo:
       {cliente}
       {productos}
       {total}
-      {despacho}
+      {entregaRest || despacho}
       {estado}
       {borrar}
     </div>

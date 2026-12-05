@@ -89,10 +89,6 @@ import { apiEffiApiEstado, type EffiApiEstado,
   apiCreditos,
   apiRecargarCreditos,
   apiDarCreditos,
-  apiPlantillas,
-  apiInstalarPlantilla,
-  apiDesinstalarPlantilla,
-  apiRestaurarPlantilla,
   type PlantillaActiva,
   type EstadoShopify,
   apiMisTiendas,
@@ -148,13 +144,6 @@ import { apiEffiApiEstado, type EffiApiEstado,
   apiBiblioteca,
   apiImportarBiblioteca,
   apiCheckoutBiblioteca,
-  apiSuperBiblioteca,
-  apiSuperStoreProducts,
-  apiSuperBibliotecaFromProduct,
-  apiSuperBibliotecaPatch,
-  apiSuperBibliotecaDelete,
-  apiSuperBibliotecaEditar,
-  apiSuperBibliotecaEnviarATienda,
   apiIntegraciones,
   apiGuardarIntegracion,
   apiEliminarIntegracion,
@@ -171,11 +160,11 @@ import { apiEffiApiEstado, type EffiApiEstado,
   apiToggleCupon,
   apiEliminarCupon,
 } from '../lib/api';
-import type { ClaudeIA, ApiLead, ApiOrder, ApiProduct, Plantilla, TeamMember, AdminStoreDetalle, SuperStore, Campana, Brief, CopysAnuncio, CuentaAds, OpcionesAds, Suscripcion, PlanPublico, Cupon, NuevoCupon, PaqueteCreditos, MovimientoCredito, MiTienda, MetaSignupCfg, EstadoNumero, LibraryItem, LibraryAdminItem, SuperStoreProduct, EventoLog, Estadisticas, PropuestaPedido, PedidoReciente, ReporteBaneo, PlantillaMeta, NuevaPlantilla } from '../lib/api';
+import type { ClaudeIA, ApiLead, ApiOrder, ApiProduct, TeamMember, AdminStoreDetalle, SuperStore, Campana, Brief, CopysAnuncio, CuentaAds, OpcionesAds, Suscripcion, PlanPublico, Cupon, NuevoCupon, PaqueteCreditos, MovimientoCredito, MiTienda, MetaSignupCfg, EstadoNumero, LibraryItem, EventoLog, Estadisticas, PropuestaPedido, PedidoReciente, ReporteBaneo, PlantillaMeta, NuevaPlantilla } from '../lib/api';
 import { fmt } from '../lib/format';
 import { clearSnapshot, loadSnapshot, saveSnapshot } from '../lib/persist';
 import { playOrderChime } from '../lib/sound';
-import { AVATAR_COLORS, ESTADOS, ESTADO_ORDER, ESTADOS_TODOS, ETAPA_CFG, initials, pill, stockPillCfg, swatch } from '../lib/style';
+import { AVATAR_COLORS, ESTADOS, ESTADO_ORDER, ESTADOS_TODOS, ESTADOS_RESTAURANTE, ETAPA_CFG, etiquetaEstado, pasoRestaurante, initials, pill, stockPillCfg, swatch } from '../lib/style';
 import type {
   Account,
   AdminSection,
@@ -228,6 +217,11 @@ export interface DecoratedOrder extends Order {
   itemsResumen: string;
   itemsDecorated: (OrderItem & { precioFmt: string })[];
   pillStyle: CSSProperties;
+  /** Nombre del estado para mostrar (en restaurantes: Recibido, En preparación, En camino…). */
+  estadoLabel: string;
+  /** Restaurante: siguiente paso del pedido (botón de la lista). */
+  pasoRest: { label: string; estado: EstadoPedido } | null;
+  restaurante: boolean;
   hasNext: boolean;
   isDone: boolean;
   advanceLabel: string;
@@ -610,6 +604,7 @@ function mapApiOrders(items: ApiOrder[]): Order[] {
     bodegaId: o.bodegaId || '',
     guiaProveedor: o.guiaProveedor || null,
     estadoWoo: o.estadoWoo || '',
+    barrio: o.barrio || '', pago: o.pago || '', domicilio: o.domicilio || 0, entrega: o.entrega || '',
     effiRemision: o.effiRemision || '',
     novedad: o.novedad || null,
     effiDevolucion: o.effiDevolucion || '',
@@ -950,9 +945,6 @@ export function useDealFlowState() {
   const [mkError, setMkError] = useState('');
   const [mkSinCreditos, setMkSinCreditos] = useState(false);
   const [mkCopied, setMkCopied] = useState<string | null>(null);
-  const [plantillas, setPlantillas] = useState<Plantilla[]>([]);
-  const [instalando, setInstalando] = useState<string | null>(null);
-  const [plantillaMsg, setPlantillaMsg] = useState('');
   const [teamForm, setTeamFormState] = useState({ nombre: '', email: '', password: '' });
   const [teamError, setTeamError] = useState('');
   const [teamSaving, setTeamSaving] = useState(false);
@@ -960,7 +952,7 @@ export function useDealFlowState() {
   const [crmDeleteArmed, setCrmDeleteArmed] = useState<boolean>(false);
   const crmDeleteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
-  const [accForm, setAccForm] = useState({ nombre: '', correo: '', password: '', plan: 'Inicio' });
+  const [accForm, setAccForm] = useState({ nombre: '', correo: '', password: '', plan: 'Inicio', tipo: 'ecommerce' });
   const [accError, setAccError] = useState('');
   const [accSaving, setAccSaving] = useState(false);
   const [accCreated, setAccCreated] = useState('');
@@ -1178,7 +1170,7 @@ export function useDealFlowState() {
   // Restaurante: sin las secciones propias de una tienda online (despachos, biblioteca de productos, DealShop…).
   const esRestaurante = sessionUser?.tipoNegocio === 'restaurante';
   const SOLO_TIENDA: VendedorSection[] = ['logistica', 'leads', 'biblioteca', 'dealshop', 'landings', 'marketing'];
-  const puedeVerSeccion = (sec: VendedorSection) => (!esRestaurante || !SOLO_TIENDA.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
+  const puedeVerSeccion = (sec: VendedorSection) => (sec !== 'restaurante' || esRestaurante) && (!esRestaurante || !SOLO_TIENDA.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
   /** ¿El usuario puede hacer esto? (el dueño, todo). */
   const puede = (permiso: string) => !esAgente || (sessionUser?.permisos || permisosRef.current || ['chats', 'leads', 'pedidos', 'pedidos_editar', 'productos', 'productos_editar']).includes(permiso);
   const inicioAgente = (): VendedorSection => seccionesAgente()[0] || 'crm';
@@ -1197,7 +1189,7 @@ export function useDealFlowState() {
     if (r.mode === 'admin' && r.adminSection && esAdm) {
       // Soporte solo entra a Soporte en vivo y Trazabilidad.
       if (rol === 'soporte' && !SECCIONES_SOPORTE.includes(r.adminSection)) { setMode('admin'); setAdminSection('soporte'); return; }
-      if (r.adminSection === 'superadmin' || r.adminSection === 'plantillas' || r.adminSection === 'equipo' || r.adminSection === 'contabilidad' || r.adminSection === 'biblioteca' ? rol === 'superadmin' || r.adminSection === 'biblioteca' : true) { setMode('admin'); setAdminSection(r.adminSection); }
+      if (r.adminSection === 'superadmin' || r.adminSection === 'plantillas' || r.adminSection === 'equipo' || r.adminSection === 'contabilidad' ? rol === 'superadmin' : true) { setMode('admin'); setAdminSection(r.adminSection); }
       else if (r.adminSection === 'contabilidad') { setMode('admin'); setAdminSection('planes'); }
     } else if (r.section && (!agente || seccionesAgente().includes(r.section))) {
       setMode('vendedor'); setSection(r.section);
@@ -1454,6 +1446,9 @@ export function useDealFlowState() {
       itemsResumen: resumenItems(o.items),
       itemsDecorated: o.items.map((it) => ({ ...it, precioFmt: '' })), // solo mostramos el total del pedido
       pillStyle: pill(cfg),
+      estadoLabel: etiquetaEstado(o.estado, esRestaurante),
+      pasoRest: esRestaurante ? pasoRestaurante(o.estado, o.entrega === 'recoger') : null,
+      restaurante: esRestaurante,
       hasNext: !!cfg.next,
       isDone: !cfg.next,
       advanceLabel: cfg.next || '',
@@ -1462,7 +1457,7 @@ export function useDealFlowState() {
       advance: () => advanceOrder(o.id),
       // Estado seleccionable: cambiar a cualquiera (incluye Cancelado).
       setEstado: (estado: EstadoPedido) => cambiarEstadoPedido(o.id, estado),
-      estadosDisponibles: ESTADOS_TODOS,
+      estadosDisponibles: esRestaurante ? ESTADOS_RESTAURANTE : ESTADOS_TODOS,
       eliminar: () => eliminarPedido(o.id),
       open: () => {
         setSelectedOrderId(o.id);
@@ -1471,7 +1466,14 @@ export function useDealFlowState() {
       sincronizarEffi: () => sincronizarEffi(o.id),
       despachado: !!(o.wooId || o.dropiOrderId || o.despachoProveedor === 'skydropx'),
       despachoProveedor: o.despachoProveedor || '',
-      timeline: ESTADO_ORDER.map((est0) => {
+      timeline: esRestaurante ? (['Nuevo', 'Confirmado', 'En reparto', 'Entregado'] as EstadoPedido[]).map((est, i, pasos) => {
+        const done = o.estado !== 'Cancelado' && i <= pasos.indexOf(o.estado);
+        return {
+          estado: etiquetaEstado(est, true),
+          dotStyle: { width: '10px', height: '10px', borderRadius: '50%', background: done ? ESTADOS[est].color : 'var(--df-border)', flexShrink: 0 },
+          labelStyle: { fontSize: '13px', fontWeight: done ? 600 : 400, color: done ? 'var(--df-text-strong)' : 'var(--df-text-faint)' },
+        };
+      }) : ESTADO_ORDER.map((est0) => {
         // Novedad cuenta como "en camino"; En oficina ocupa el paso de "En reparto"; Devuelto/Cancelado no marcan pasos de entrega.
         const actual = o.estado === 'Novedad' ? 'En tránsito' : o.estado === 'En oficina' ? 'En reparto' : o.estado;
         const done = ESTADO_ORDER.indexOf(est0) <= ESTADO_ORDER.indexOf(actual);
@@ -2885,9 +2887,8 @@ export function useDealFlowState() {
     if (data) setSuperStores(data.stores);
   }
   useEffect(() => {
-    // La lista de tiendas se usa tanto en el panel del superadmin como en la
-    // biblioteca del administrador (para clonar productos desde una tienda).
-    if (apiMode && sessionUser && (adminSection === 'superadmin' || adminSection === 'biblioteca')) void reloadSuper();
+    // La lista de tiendas se usa en el panel del superadmin y en «Tiendas y productos».
+    if (apiMode && sessionUser && (adminSection === 'superadmin' || adminSection === 'tiendas')) void reloadSuper();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiMode, sessionUser, adminSection]);
   function toggleHideStore(id: string, oculta: boolean) {
@@ -2960,51 +2961,6 @@ export function useDealFlowState() {
         setApiLeadsState((st) => (st || []).map((l) => ({ ...l, mensajes: l.mensajes.map((m) => (m.id === id ? { ...m, estado: r.data!.estado } : m)) })));
       }
       refrescarLeadsLiviano();
-    });
-  }
-
-  // ── Biblioteca de productos (superadmin) ──
-  const [superBiblioteca, setSuperBiblioteca] = useState<LibraryAdminItem[]>([]);
-  const [superStoreProducts, setSuperStoreProducts] = useState<SuperStoreProduct[]>([]);
-  async function reloadSuperBiblioteca() {
-    const { data } = await apiSuperBiblioteca();
-    if (data) setSuperBiblioteca(data.productos);
-  }
-  useEffect(() => {
-    // La biblioteca la gestiona el administrador (sección 'biblioteca') y también
-    // el superadmin (sección 'superadmin').
-    if (apiMode && sessionUser && (adminSection === 'superadmin' || adminSection === 'biblioteca')) void reloadSuperBiblioteca();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiMode, sessionUser, adminSection]);
-  function cargarProductosDeTienda(storeId: string) {
-    setSuperStoreProducts([]);
-    if (!storeId) return;
-    void apiSuperStoreProducts(storeId).then(({ data }) => { if (data) setSuperStoreProducts(data.productos); });
-  }
-  function enviarProductoABiblioteca(productId: string, gratis: boolean, precioImportacion: number, editable = true) {
-    void apiSuperBibliotecaFromProduct(productId, gratis, precioImportacion, editable).then((r) => { if (!r.error) void reloadSuperBiblioteca(); });
-  }
-  function actualizarBibliotecaItem(id: string, patch: { nombre?: string; gratis?: boolean; precioImportacion?: number; activo?: boolean; editable?: boolean }) {
-    setSuperBiblioteca((st) => st.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-    void apiSuperBibliotecaPatch(id, patch).then((r) => { if (r.error) void reloadSuperBiblioteca(); });
-  }
-  function eliminarBibliotecaItem(id: string) {
-    setSuperBiblioteca((st) => st.filter((p) => p.id !== id));
-    void apiSuperBibliotecaDelete(id).then((r) => { if (r.error) void reloadSuperBiblioteca(); });
-  }
-  // Editar un producto de la biblioteca con el editor completo: entra al taller
-  // (impersona la tienda master) con ese producto listo para editar.
-  function editarBibliotecaItem(id: string) {
-    void apiSuperBibliotecaEditar(id).then((r) => {
-      if (r.error || !r.data) { toast(r.error || 'No se pudo abrir el producto para editar.', 'error'); return; }
-      window.location.href = '/productos'; // ya quedamos como la tienda master: se ve en Productos
-    });
-  }
-  // Enviar un producto de la biblioteca directamente a una tienda (clonarlo ahí).
-  function enviarBibliotecaATienda(id: string, storeId: string, cb?: (ok: boolean) => void) {
-    void apiSuperBibliotecaEnviarATienda(id, storeId).then((r) => {
-      if (r.error || !r.data) { toast(r.error || 'No se pudo enviar el producto.', 'error'); cb?.(false); return; }
-      toast('Producto enviado a la tienda ✓', 'ok'); cb?.(true);
     });
   }
 
@@ -3491,70 +3447,6 @@ export function useDealFlowState() {
     setTimeout(() => setMkCopied((c) => (c === clave ? null : c)), 1600);
   }
 
-  function reloadPlantillas() {
-    void apiPlantillas().then(({ data }) => { if (data) setPlantillas(data.plantillas); });
-  }
-  useEffect(() => {
-    if (apiMode && sessionUser && section === 'asistente') reloadPlantillas();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiMode, sessionUser, section]);
-
-
-  function instalarPlantilla(id: string, force = false, conservar: string[] = []) {
-    setInstalando(force ? 'reinstalar:' + id : id);
-    setPlantillaMsg('');
-    void apiInstalarPlantilla(id, force, conservar).then((r) => {
-      setInstalando(null);
-      if (r.error) { setPlantillaMsg(r.error); return; }
-      const d = r.data;
-      setPlantillaMsg(d && d.reglasConservadas !== undefined
-        ? `¡Listo! Tu asistente quedó con la plantilla. Se conservaron tus ${d.reglasConservadas} regla(s) propias y la información de tu negocio${d.reglasQuitadas ? `; se reemplazaron ${d.reglasQuitadas} regla(s) que venían de la plantilla anterior` : ''}${d.estiloRespetado?.length ? `. Respetamos lo que tú cambiaste en: ${d.estiloRespetado.join(', ')}` : ''}.`
-        : '¡Plantilla instalada! Tu asistente ya está listo.');
-      reloadPlantillas();
-      void reloadProducts();
-      void apiState().then(({ data }) => {
-        if (data) {
-          setAssistantText(data.assistant?.instrucciones || ''); setRules(data.assistant?.reglas || []); setPlantillaActiva(data.assistant?.plantilla || null);
-          setEstilo({
-            ...(data.assistant?.estilo || {}),
-            trato: data.assistant?.estilo?.trato === 'usted' ? 'usted' : 'tu',
-            emojis: data.assistant?.estilo?.emojis !== false,
-            largo: data.assistant?.estilo?.largo === 'detallado' || data.assistant?.estilo?.largo === 'medio' ? data.assistant.estilo.largo : 'corto',
-          });
-        }
-      });
-    });
-  }
-
-  function restaurarPlantilla(id: string) {
-    setInstalando('restaurar:' + id);
-    setPlantillaMsg('');
-    void apiRestaurarPlantilla(id).then((r) => {
-      setInstalando(null);
-      if (r.error) { setPlantillaMsg(r.error); return; }
-      setPlantillaMsg('Listo: tu asistente volvió a como estaba antes de instalar la plantilla.');
-      reloadPlantillas();
-      void apiState().then(({ data }) => {
-        if (data) { setAssistantText(data.assistant?.instrucciones || ''); setRules(data.assistant?.reglas || []); setPlantillaActiva(data.assistant?.plantilla || null); setEstilo({ trato: 'tu', emojis: true, largo: 'corto', ...(data.assistant?.estilo || {}) }); }
-      });
-    });
-  }
-
-  function desinstalarPlantilla(id: string, borrarDatos: boolean) {
-    setInstalando('desinstalar:' + id);
-    setPlantillaMsg('');
-    void apiDesinstalarPlantilla(id, borrarDatos).then((r) => {
-      setInstalando(null);
-      if (r.error) { setPlantillaMsg(r.error); return; }
-      setPlantillaMsg(borrarDatos ? `Plantilla desinstalada. Se borraron ${r.data?.borrados || 0} ítem(s).` : 'Plantilla desinstalada. Tus productos se conservaron.');
-      reloadPlantillas();
-      void reloadProducts();
-      void apiState().then(({ data }) => {
-        if (data) { setAssistantText(data.assistant?.instrucciones || ''); setRules(data.assistant?.reglas || []); setPlantillaActiva(data.assistant?.plantilla || null); setEstilo({ trato: 'tu', emojis: true, largo: 'corto', ...(data.assistant?.estilo || {}) }); }
-      });
-    });
-  }
-
   function toggleAccount(id: number | string, activa: boolean) {
     setAccounts((st) => st.map((x) => (x.id === id ? { ...x, activa: !x.activa } : x)));
     if (apiMode) void apiToggleStore(String(id), !activa).then((r) => { if (r.error) void reloadAdmin(); });
@@ -3805,7 +3697,7 @@ export function useDealFlowState() {
     if (apiMode) {
       setAccSaving(true);
       setAccError('');
-      void apiCreateStore({ nombre, correo, password: accForm.password, plan: accForm.plan }).then((r) => {
+      void apiCreateStore({ nombre, correo, password: accForm.password, plan: accForm.plan, tipo: accForm.tipo }).then((r) => {
         setAccSaving(false);
         if (r.error) {
           setAccError(r.error);
@@ -3813,7 +3705,7 @@ export function useDealFlowState() {
         }
         void reloadAdmin();
         setAccCreated(`Cuenta creada. ${correo} ya puede entrar con la contraseña que definiste.`);
-        setAccForm({ nombre: '', correo: '', password: '', plan: 'Inicio' });
+        setAccForm({ nombre: '', correo: '', password: '', plan: 'Inicio', tipo: 'ecommerce' });
         setNewAccountOpen(false);
         setTimeout(() => setAccCreated(''), 5000);
       });
@@ -3822,7 +3714,7 @@ export function useDealFlowState() {
     // Modo demo: la cuenta vive solo en el navegador.
     setAccounts((st) => [...st, { id: Date.now(), tienda: nombre, correo, plan: accForm.plan, ventas: 0, activa: true }]);
     setAccCreated(`Cuenta creada para ${correo} (demo).`);
-    setAccForm({ nombre: '', correo: '', password: '', plan: 'Inicio' });
+    setAccForm({ nombre: '', correo: '', password: '', plan: 'Inicio', tipo: 'ecommerce' });
     setNewAccountOpen(false);
     setTimeout(() => setAccCreated(''), 5000);
   }
@@ -4145,14 +4037,6 @@ export function useDealFlowState() {
     bibliotecaItems,
     bibliotecaMsg,
     importarDeBiblioteca,
-    superBiblioteca,
-    superStoreProducts,
-    cargarProductosDeTienda,
-    enviarProductoABiblioteca,
-    actualizarBibliotecaItem,
-    eliminarBibliotecaItem,
-    editarBibliotecaItem,
-    enviarBibliotecaATienda,
     setLeadEtiqueta,
     asignarChatCrm,
     guardarNotaInterna,
@@ -4415,13 +4299,6 @@ export function useDealFlowState() {
     limpiarSinCreditos: () => setMkSinCreditos(false),
 
     // ── DealShop (plantillas) ──
-    plantillas,
-    instalando,
-    plantillaMsg,
-    instalarPlantilla,
-    reloadPlantillas,
-    desinstalarPlantilla,
-    restaurarPlantilla,
     plantillaActiva,
 
     products: productsDecorated,

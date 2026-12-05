@@ -66,7 +66,7 @@ export const COLOR_SECCION: Record<string, string> = {
   resumen: '#60A5FA', estadisticas: '#A78BFA', productos: '#F472B6', landings: '#34D399', asistente: '#22D3EE',
   whatsapp: '#25D366', logistica: '#FBBF24', pedidos: '#FB923C', leads: '#F87171', crm: '#38BDF8',
   comentarios: '#C084FC', marketing: '#E879F9', anuncios: '#818CF8', biblioteca: '#FACC15', dealshop: '#2DD4BF',
-  equipo: '#93C5FD', integraciones: '#A3E635',
+  equipo: '#93C5FD', integraciones: '#A3E635', restaurante: '#FB923C',
   // Admin
   contabilidad: '#34D399', planes: '#FBBF24', cuentas: '#60A5FA',
 };
@@ -124,6 +124,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
           {item('resumen', <IconResumen />, 'Resumen')}
           {item('estadisticas', <IconEstadisticas />, 'Estadísticas')}
           {item('productos', <IconProductos />, df.esRestaurante ? 'Carta' : 'Productos')}
+          {item('restaurante', <Icono nombre="moto" tam={17} grosor={1.8} />, 'Mi restaurante')}
           {item('landings', <IconLandings />, 'Tienda en línea')}
           {item('asistente', <IconAsistente />, 'Asistente')}
           {item(
@@ -178,6 +179,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
               <span>Drive del equipo</span>
             </a>
             {!df.isSoporte && <>
+            {adminItem('tiendas', <Icono nombre="tienda" tam={17} grosor={1.8} />, 'Tiendas y productos')}
             {adminItem('dealshop', <IconDealShop />, 'DealShop')}
             {adminItem('proveedores', <Icono nombre="aliado" tam={17} grosor={1.8} />, 'Proveedores')}
             {adminItem('estudio', <Icono nombre="estudio" tam={17} grosor={1.8} />, 'Estudio IA')}
@@ -187,7 +189,6 @@ export function Sidebar({ df }: { df: DealFlowState }) {
             {adminItem('cupones', <Icono nombre="cupon" tam={17} grosor={1.8} />, 'Cupones')}
             {df.isSuperadmin && adminItem('referidos', <Icono nombre="regalo" tam={17} grosor={1.8} />, 'Referidos')}
             {adminItem('claude', <Icono nombre="ia" tam={17} grosor={1.8} />, 'Claude y SKY')}
-            {adminItem('biblioteca', <IconBiblioteca />, 'Biblioteca')}
             </>}
           </nav>
         </>

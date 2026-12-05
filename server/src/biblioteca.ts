@@ -305,6 +305,22 @@ function portada(snapshot: string): string | null {
   return bloque?.valores?.[0] || bloque?.valor || null;
 }
 
+/** Primera foto de un producto (para mostrarlo en las listas del equipo). */
+export function fotoDeProducto(productId: string): string | null {
+  const s = snapshotDesdeProducto(productId);
+  const f = s ? portada(JSON.stringify(s.snapshot)) : null;
+  return f && /^(https?:|\/|data:image)/.test(f) ? f : null; // algunas fotos son solo un nombre («Frente»)
+}
+
+/** Copia un producto de una tienda a otra, completo (fotos, videos, reglas, opciones). */
+export function copiarProductoATienda(productId: string, destino: string): { productId: string } | { error: string } {
+  const s = snapshotDesdeProducto(productId);
+  if (!s) return { error: 'Producto no encontrado.' };
+  const src = String(s.row.store_id);
+  if (src === destino) return { error: 'Elige otra tienda: el producto ya está en esta.' };
+  return { productId: insertarProductoDesdeSnapshot(s.snapshot, destino, src, { neutralizarNombre: true }) };
+}
+
 /** Lista la biblioteca para una tienda cliente (solo activos), con estado de adquisición. */
 export function listarBiblioteca(storeId: string) {
   const rows = db.prepare('SELECT id, nombre, precio, gratis, precio_importacion, snapshot FROM library_products WHERE activo = 1 ORDER BY orden, created_at').all() as

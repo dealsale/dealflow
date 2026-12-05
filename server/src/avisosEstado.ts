@@ -130,6 +130,15 @@ async function enviarAviso(a: Fila): Promise<void> {
   const seguimiento = txt(a.origen).startsWith('seguimiento');
   let o = db.prepare('SELECT * FROM orders WHERE id = ? AND store_id = ?').get(txt(a.order_id), storeId) as Fila | undefined;
   if (!o) return cerrar(a, 'omitido', 'El pedido ya no existe.');
+  // Restaurante: avisos propios y cortos (va en camino / entregado), solo por el chat.
+  {
+    const rest = await import('./restaurante.js');
+    if (rest.esRestaurante(storeId)) {
+      if (!seguimiento && txt(o.estado) !== txt(a.estado)) return cerrar(a, 'omitido', `El pedido ya está en "${txt(o.estado)}".`);
+      const r = await rest.avisoRestaurante(storeId, o, txt(a.estado), seguimiento);
+      return cerrar(a, r.resultado, r.detalle);
+    }
+  }
   // Seguimiento: primero se pregunta a la transportadora dónde va DE VERDAD el pedido. Si no,
   // con un estado viejo («Guía generada») se le decía «está empacado en nuestra bodega» a un
   // cliente cuyo pedido ya iba en reparto, y no lo esperaba ese día.

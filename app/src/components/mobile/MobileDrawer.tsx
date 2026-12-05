@@ -21,7 +21,7 @@ const ICONOS: Record<string, () => ReactNode> = {
   plantillas: () => <Icono nombre="plantillas" tam={17} grosor={1.8} />, equipoDF: () => <Icono nombre="equipoDF" tam={17} grosor={1.8} />,
   soporte: () => <Icono nombre="soporte" tam={17} grosor={1.8} />, trazabilidad: () => <Icono nombre="ruta" tam={17} grosor={1.8} />,
   drive: () => <Icono nombre="nube" tam={17} grosor={1.8} />, proveedores: () => <Icono nombre="aliado" tam={17} grosor={1.8} />,
-  estudio: () => <Icono nombre="estudio" tam={17} grosor={1.8} />,
+  estudio: () => <Icono nombre="estudio" tam={17} grosor={1.8} />, tiendas: () => <Icono nombre="tienda" tam={17} grosor={1.8} />,
 };
 /** Ícono de color de la sección (`clave` elige el ícono si difiere del id que da el color). */
 const icono = (id: string, clave = id) => (ICONOS[clave] ? iconoColor(id, ICONOS[clave]()) : null);
@@ -30,6 +30,7 @@ const VENDOR_ITEMS: { id: VendedorSection; label: string }[] = [
   { id: 'resumen', label: 'Resumen' },
   { id: 'estadisticas', label: 'Estadísticas' },
   { id: 'productos', label: 'Productos' },
+  { id: 'restaurante', label: 'Mi restaurante' },
   { id: 'landings', label: 'Tienda en línea' },
   { id: 'asistente', label: 'Asistente' },
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -51,7 +52,7 @@ const ADMIN_ITEMS: { id: AdminSection; label: string }[] = [
   { id: 'planes', label: 'Planes' },
   { id: 'cuentas', label: 'Cuentas' },
   { id: 'cupones', label: 'Cupones' },
-  { id: 'biblioteca', label: 'Biblioteca' },
+  { id: 'tiendas', label: 'Tiendas y productos' },
 ];
 
 function itemStyle(active: boolean): CSSProperties {

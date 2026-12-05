@@ -44,6 +44,18 @@ export const ESTADO_ORDER: EstadoPedido[] = ['Nuevo', 'Confirmado', 'Guía gener
 // Todos los estados (filtros y el selector del detalle del pedido).
 export const ESTADOS_TODOS: EstadoPedido[] = ['Nuevo', 'Confirmado', 'Guía generada', 'En tránsito', 'En reparto', 'En oficina', 'Novedad', 'Entregado', 'Devuelto', 'Cancelado'];
 
+// Restaurante: los mismos estados con nombre de cocina (así filtros y estadísticas siguen igual).
+export const ETIQUETA_RESTAURANTE: Partial<Record<EstadoPedido, string>> = { Nuevo: 'Recibido', Confirmado: 'En preparación', 'En reparto': 'En camino' };
+export const ESTADOS_RESTAURANTE: EstadoPedido[] = ['Nuevo', 'Confirmado', 'En reparto', 'Entregado', 'Cancelado'];
+/** Siguiente paso del pedido de restaurante (el botón de la lista). */
+export function pasoRestaurante(estado: EstadoPedido, recoger: boolean): { label: string; estado: EstadoPedido } | null {
+  if (estado === 'Nuevo') return { label: 'Preparar', estado: 'Confirmado' };
+  if (estado === 'Confirmado') return { label: recoger ? 'Listo para recoger' : 'Enviar', estado: 'En reparto' };
+  if (estado === 'En reparto') return { label: 'Entregado', estado: 'Entregado' };
+  return null;
+}
+export const etiquetaEstado = (estado: string, restaurante: boolean) => (restaurante && ETIQUETA_RESTAURANTE[estado as EstadoPedido]) || estado;
+
 export function swatch(label: string, fallback: string): string {
   const l = label.toLowerCase();
   if (l.includes('verde')) return 'var(--df-brand-light)';

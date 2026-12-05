@@ -46,6 +46,11 @@ export interface Order {
   novedad?: import('./lib/api').NovedadPedido | null;
   /** devolución de venta registrada en Effi (ej. DV-12) */
   effiDevolucion?: string;
+  /** Restaurante: barrio, forma de pago, valor del domicilio y si es domicilio o para recoger. */
+  barrio?: string;
+  pago?: string;
+  domicilio?: number;
+  entrega?: string;
   /** Pedidos de Shopify: '' | 'esperando' | 'si' | 'no' (confirmación por WhatsApp). */
   confirmacion?: string;
   confirmacionError?: string;
@@ -304,6 +309,7 @@ export type VendedorSection =
   | 'resumen'
   | 'estadisticas'
   | 'productos'
+  | 'restaurante'
   | 'asistente'
   | 'whatsapp'
   | 'logistica'
@@ -320,7 +326,7 @@ export type VendedorSection =
   | 'biblioteca'
   | 'integraciones';
 
-export type AdminSection = 'dealshop' | 'contabilidad' | 'planes' | 'cuentas' | 'cupones' | 'referidos' | 'claude' | 'superadmin' | 'biblioteca' | 'plantillas' | 'trazabilidad' | 'proveedores' | 'soporte' | 'equipo' | 'estudio';
+export type AdminSection = 'dealshop' | 'contabilidad' | 'planes' | 'cuentas' | 'cupones' | 'referidos' | 'claude' | 'superadmin' | 'tiendas' | 'plantillas' | 'trazabilidad' | 'proveedores' | 'soporte' | 'equipo' | 'estudio';
 
 /** Etiquetas de conversación en el CRM. '' = sin etiqueta. */
 export const ETIQUETAS_CRM = ['Seguimiento', 'Venta', 'Garantía', 'Reclamo', 'Mayorista', 'Postventa'] as const;

@@ -63,6 +63,10 @@ export function Cuentas({ df }: { df: DealFlowState }) {
               <Dropdown value={df.accForm.plan} onChange={(v) => df.setAccForm({ plan: v })} options={df.planNames.map((p) => ({ value: p, label: p }))} />
             </div>
           </div>
+          <div style={{ marginBottom: 14 }}>
+            <div style={labelStyle}>Tipo de negocio (no se puede cambiar después)</div>
+            <Dropdown value={df.accForm.tipo} onChange={(v) => df.setAccForm({ tipo: v })} options={[{ value: 'ecommerce', label: 'Tienda online' }, { value: 'restaurante', label: 'Restaurante' }]} />
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <button onClick={df.crearCuenta} disabled={df.accSaving} className="df-btn-primary" style={{ background: 'var(--df-brand)', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontFamily: 'inherit', fontWeight: 600, fontSize: 14, cursor: 'pointer', opacity: df.accSaving ? 0.7 : 1 }}>
               {df.accSaving ? 'Creando…' : 'Crear cuenta'}

@@ -44,6 +44,7 @@ import { Billetera } from './sections/Billetera';
 import { BodegaDFAdminPanel } from './components/BodegaDFAdmin';
 import { Marketing } from './sections/Marketing';
 import { Comentarios } from './sections/Comentarios';
+import { Restaurante } from './sections/Restaurante';
 import { AdsManager } from './sections/AdsManager';
 import { Biblioteca } from './sections/Biblioteca';
 import { Landings } from './sections/Landings';
@@ -57,7 +58,8 @@ import { Cupones } from './sections/admin/Cupones';
 import { Referidos } from './sections/admin/Referidos';
 import { ConectorClaude } from './components/ConectorClaude';
 import { Contabilidad } from './sections/admin/Contabilidad';
-import { Superadmin, BibliotecaAdmin } from './sections/admin/Superadmin';
+import { Superadmin } from './sections/admin/Superadmin';
+import { TiendasProductos } from './sections/admin/TiendasProductos';
 import { MCRM } from './sections/mobile/MCRM';
 import { MLeads } from './sections/mobile/MLeads';
 import { MPedidos } from './sections/mobile/MPedidos';
@@ -380,7 +382,7 @@ function PaywallShell({ df, titulo, sub, children }: { df: DealFlowState; titulo
 
 function AdminContent({ df }: { df: DealFlowState }) {
   // El superadmin tiene TODO lo del admin (ventas, planes, cuentas, cupones,
-  // biblioteca) y además su panel de "Todas las tiendas" (visibilidad).
+  // tiendas y productos) y además su panel de "Todas las tiendas" (visibilidad).
   return (
     <>
       <AvisoLlamadas irA={() => df.goAdmin('soporte')} />
@@ -396,19 +398,13 @@ function AdminContent({ df }: { df: DealFlowState }) {
       {df.adminSection === 'contabilidad' && df.isSuperadmin && <Contabilidad />}
       {df.adminSection === 'planes' && <Planes df={df} />}
       {df.adminSection === 'cuentas' && <Cuentas df={df} />}
+      {df.adminSection === 'tiendas' && <TiendasProductos df={df} />}
       {df.adminSection === 'cupones' && <Cupones df={df} />}
       {df.adminSection === 'referidos' && df.isSuperadmin && <Referidos />}
       {df.adminSection === 'claude' && !df.isSoporte && (
         <section data-screen-label="Claude y SKY">
           <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 14px' }}>Claude y SKY</h1>
           <ConectorClaude equipo />
-        </section>
-      )}
-      {df.adminSection === 'biblioteca' && (
-        <section data-screen-label="Biblioteca admin">
-          <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: 0 }}>Biblioteca de productos</h1>
-          <p style={{ color: 'var(--df-text-muted)', fontSize: 14, margin: '4px 0 16px' }}>Crea productos (con toda su estructura) que las tiendas pueden importar. Elige si son gratis o de pago y si el cliente puede editarlos o quedan bloqueados.</p>
-          <BibliotecaAdmin df={df} />
         </section>
       )}
       </>}
@@ -475,6 +471,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
+          {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
           {df.isVendedor && df.section === 'logistica' && <Logistica df={df} />}
           {df.isVendedor && df.section === 'pedidos' && <Pedidos df={df} />}
           {df.isVendedor && df.section === 'leads' && <Leads df={df} />}
@@ -534,6 +531,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
+          {df.isVendedor && df.section === 'restaurante' && <Restaurante />}
         {df.isVendedor && df.section === 'integraciones' && <Integraciones df={df} />}
         {df.isAdmin && <AdminContent df={df} />}
       </main>

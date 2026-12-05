@@ -1,3 +1,4 @@
+import { etiquetaEstado } from '../../lib/style';
 import { OrigenBadge } from '../OrigenPedido';
 import { Icono } from '../Icono';
 import { useEffect } from 'react';
@@ -32,7 +33,7 @@ export function MobileOrderSheet({ df }: { df: DealFlowState }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 18px 12px', borderBottom: '1px solid var(--df-border)' }}>
           <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 600 }}>{sel.id}</span>
-          <span style={sel.pillStyle}>{sel.estado}</span>
+          <span style={sel.pillStyle}>{sel.estadoLabel}</span>
           <div style={{ flex: 1 }} />
           <span onClick={df.closeOrder} style={{ color: 'var(--df-text-muted)', cursor: 'pointer', fontSize: 18, padding: 6 }}>
             ✕
@@ -77,7 +78,7 @@ export function MobileOrderSheet({ df }: { df: DealFlowState }) {
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', marginBottom: 7 }}>Estado del pedido</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ flex: 1 }}>
-              <Dropdown ariaLabel="Cambiar estado del pedido" value={sel.estado} onChange={(v) => sel.setEstado(v as typeof sel.estado)} options={sel.estadosDisponibles.map((e) => ({ value: e, label: e }))} />
+              <Dropdown ariaLabel="Cambiar estado del pedido" value={sel.estado} onChange={(v) => sel.setEstado(v as typeof sel.estado)} options={sel.estadosDisponibles.map((e) => ({ value: e, label: etiquetaEstado(e, sel.restaurante) }))} />
             </div>
             <button
               onClick={() => df.abrirEditarPedido(sel)}

@@ -1,3 +1,4 @@
+import { etiquetaEstado } from '../lib/style';
 import { OrigenBadge } from './OrigenPedido';
 import { Icono, IcoTexto, type NombreIcono } from './Icono';
 import { NovedadCard } from './Novedades';
@@ -1224,7 +1225,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
         <ProcesoPedido />
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', borderBottom: '1px solid var(--df-border)' }}>
           <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 600 }}>{sel.id}</span>
-          <span style={sel.pillStyle}>{sel.estado}</span>
+          <span style={sel.pillStyle}>{sel.estadoLabel}</span>
           <div style={{ flex: 1 }} />
           <button onClick={() => df.abrirChatDePedido({ leadId: sel.leadId, tel: sel.tel })} title="Abrir el chat de este cliente" style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit' }}><OrigenBadge origen={sel.origen || (sel.leadId ? 'whatsapp' : '')} texto /><span style={{ fontSize: 11, fontWeight: 700, color: 'var(--df-brand)' }}>Abrir chat ↗</span></button>
           <span onClick={df.closeOrder} className="df-close-hover" style={{ color: 'var(--df-text-muted)', cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: 4 }}>
@@ -1291,8 +1292,23 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
             </div>
           )}
 
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 8 }}>Despacho</div>
-          <DespachoPedido df={df} sel={sel} />
+          {sel.restaurante ? (
+            <>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 8 }}>Entrega</div>
+              <div style={{ background: 'var(--df-surface-2)', border: '1px solid var(--df-border)', borderRadius: 10, padding: 12, marginBottom: 16, fontSize: 13, lineHeight: 1.6 }}>
+                <div><b>{sel.entrega === 'recoger' ? 'Recoge en el local' : 'Domicilio'}</b>{sel.entrega !== 'recoger' && sel.barrio ? ` · ${sel.barrio}` : ''}{sel.entrega !== 'recoger' ? ` · ${sel.domicilio ? '$' + sel.domicilio.toLocaleString('es-CO') : 'gratis'}` : ''}</div>
+                {sel.pago && <div>Pago: <b>{sel.pago}</b></div>}
+                {sel.pasoRest && df.puede('pedidos_editar') && (
+                  <button onClick={() => sel.setEstado(sel.pasoRest!.estado)} style={{ marginTop: 10, border: 'none', borderRadius: 8, padding: '8px 16px', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, cursor: 'pointer', background: 'var(--df-brand)', color: '#fff' }}>{sel.pasoRest.label}</button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 8 }}>Despacho</div>
+              <DespachoPedido df={df} sel={sel} />
+            </>
+          )}
 
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 }}>Avance</div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1319,7 +1335,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
                 ariaLabel="Cambiar estado del pedido"
                 value={sel.estado}
                 onChange={(v) => sel.setEstado(v as typeof sel.estado)}
-                options={sel.estadosDisponibles.map((e) => ({ value: e, label: e }))}
+                options={sel.estadosDisponibles.map((e) => ({ value: e, label: etiquetaEstado(e, sel.restaurante) }))}
               />
             </div>
             <button
@@ -1332,7 +1348,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
               title="Eliminar pedido"
               style={{ background: 'var(--df-surface)', border: '1px solid var(--df-danger-border, var(--df-border))', borderRadius: 8, padding: '9px 12px', fontFamily: 'inherit', fontWeight: 600, fontSize: 13, color: 'var(--df-danger-dark)', cursor: 'pointer', whiteSpace: 'nowrap' }}
             ><IcoTexto n="eliminar" />Eliminar</button>
-          </div> : <div style={{ fontSize: 13, fontWeight: 700 }}>{sel.estado} <span style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--df-text-faint)' }}>· <IcoTexto n="candado" tam={12} />tu rol no puede editar pedidos</span></div>}
+          </div> : <div style={{ fontSize: 13, fontWeight: 700 }}>{sel.estadoLabel} <span style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--df-text-faint)' }}>· <IcoTexto n="candado" tam={12} />tu rol no puede editar pedidos</span></div>}
         </div>
         {sel.rowId && <RegistroPedido key={String(sel.rowId)} rowId={String(sel.rowId)} />}
       </div>

@@ -468,12 +468,3 @@ export function preinstalarPlantilla(storeId: string, tipo = 'ecommerce'): void 
     if (!tiene && t.plantilla) instalarPlantilla(storeId, t.plantilla);
   } catch (e) { console.error('[plantillas] preinstalar', storeId, e); }
 }
-/** Cambiar el tipo de negocio (solo los disponibles). Instala su plantilla si no la tiene. */
-export function elegirTipoNegocio(storeId: string, tipo: string): { ok: true } | { error: string } {
-  const t = TIPOS_NEGOCIO.find((x) => x.id === tipo);
-  if (!t) return { error: 'Tipo de negocio no válido.' };
-  if (!t.disponible) return { error: `${t.nombre} todavía no está disponible. Muy pronto.` };
-  db.prepare('UPDATE stores SET tipo_negocio = ? WHERE id = ?').run(t.id, storeId);
-  if (t.plantilla && !db.prepare('SELECT 1 FROM installed_templates WHERE store_id = ? AND template_id = ?').get(storeId, t.plantilla)) instalarPlantilla(storeId, t.plantilla);
-  return { ok: true };
-}
