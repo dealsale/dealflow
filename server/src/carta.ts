@@ -11,7 +11,7 @@
  */
 import { db, pj, uid, registrarLog, siguienteNumeroPedido } from './db.js';
 import { trazar } from './trazabilidad.js';
-import { cfgRestaurante, guardarCfgRestaurante, estadoHorario, valorDomicilio, esRestaurante, normalizarWeb, type WebCarta } from './restaurante.js';
+import { cfgRestaurante, guardarCfgRestaurante, estadoHorario, valorDomicilio, esRestaurante, normalizarWeb, confirmarPedidoWeb, type WebCarta } from './restaurante.js';
 
 for (const col of ["categoria TEXT NOT NULL DEFAULT ''", "rest TEXT NOT NULL DEFAULT '{}'"]) {
   try { db.exec(`ALTER TABLE products ADD COLUMN ${col}`); } catch { /* ya existe */ }
@@ -227,7 +227,7 @@ async function pedidoMesa(storeId: string, mesa: { id: string; nombre: string },
 }
 
 const intentos = new Map<string, number[]>();
-export async function pedidoWeb(storeId: string, b: Fila, ip: string): Promise<{ ok: true; numero: number; whatsapp: string } | { error: string }> {
+export async function pedidoWeb(storeId: string, b: Fila, ip: string): Promise<{ ok: true; numero: number; whatsapp: string; avisoWA?: boolean } | { error: string }> {
   const ahora = Date.now();
   const lista = (intentos.get(ip) || []).filter((t) => ahora - t < 10 * 60e3);
   if (lista.length >= 5) return { error: 'Recibimos varios pedidos seguidos desde tu conexión. Espera unos minutos e intenta de nuevo.' };
@@ -294,7 +294,11 @@ export async function pedidoWeb(storeId: string, b: Fila, ip: string): Promise<{
   trazar(storeId, oid, { etapa: 'pedido', nivel: 'ok', titulo: `Pedido DF-${numero} recibido desde la carta en línea`, detalle: nota, datos: { cliente: nombre, tel, direccion, barrio, items, total } });
   registrarLog(storeId, 'info', 'pedido', `Pedido DF-${numero} llegó de la carta en línea (${nombre}).`);
   void import('./push.js').then((p) => p.enviarPush(storeId, 'pedidos', `Nuevo pedido en línea DF-${numero} 🍽️`, `${nombre} · ${pesos(total)} · ${recoger ? 'recoge en el local' : barrio}`, { url: '/pedidos' })).catch(() => {});
-  return { ok: true, numero, whatsapp: waTienda };
+  // El bot le manda la confirmación por WhatsApp (plantilla: el cliente quizá nunca nos ha escrito).
+  // Se espera un momento para decirle en la pantalla si le llegó; si tarda, sigue sola.
+  const conf = confirmarPedidoWeb(storeId, oid).catch(() => ({ enviado: false, detalle: '' }));
+  const avisoWA = await Promise.race([conf.then((c) => c.enviado), new Promise<boolean>((r) => setTimeout(() => r(true), 6000))]);
+  return { ok: true, numero, whatsapp: waTienda, avisoWA };
 }
 
 // ── La página pública de la carta ─────────────────────────────────────────
@@ -416,7 +420,7 @@ textarea{resize:vertical;min-height:60px}label.t{display:block;font-size:13px;fo
 .tot{display:flex;justify-content:space-between;font-size:14px;padding:5px 0}.tot.g{font-size:17px;font-weight:800;border-top:1px solid var(--bd);margin-top:6px;padding-top:10px}
 .seg{display:flex;gap:6px}.seg button{flex:1;border:1px solid var(--bd);background:var(--bg);border-radius:var(--rs);padding:11px;font-weight:700;font-size:14px}.seg button.on{border-color:var(--ac);background:var(--act);color:var(--tx)}
 .err{background:#fee2e2;color:#991b1b;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:12px;display:none}
-.ok{text-align:center;padding:30px 18px}.ok .e{font-size:58px}.ok h2{margin:8px 0}.wa{display:inline-flex;align-items:center;gap:8px;background:#25d366;color:#fff;text-decoration:none;font-weight:800;border-radius:var(--rs);padding:14px 18px;margin-top:14px}
+.ok{text-align:center;padding:30px 18px}.ok .e{font-size:58px}.ok h2{margin:8px 0}.waok{margin-top:16px;background:#e9fbf0;border:1px solid #b6efcb;color:#14532d;border-radius:var(--rs);padding:14px 16px;font-size:14.5px;line-height:1.5}.wa{display:inline-flex;align-items:center;gap:8px;background:#25d366;color:#fff;text-decoration:none;font-weight:800;border-radius:var(--rs);padding:14px 18px;margin-top:14px}
 .local{max-width:980px;margin:34px auto 0;padding:0 18px}.local .caja{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:20px;display:grid;gap:18px}
 @media(min-width:760px){.local .caja{grid-template-columns:1.2fr 1fr}}
 .local h2{font-size:20px;margin:0 0 8px}.local h3{font-size:15px;margin:0 0 8px}.local p{margin:0;color:var(--mu);font-size:14px;line-height:1.55;white-space:pre-line}
@@ -499,7 +503,9 @@ Array.prototype.forEach.call($('hoja').querySelectorAll('input'),function(i){i.o
 $('menos').onclick=function(){if(sel.qty>1){sel.qty--;act()}};$('mas').onclick=function(){if(sel.qty<50){sel.qty++;act()}};
 $('agregar').onclick=function(){sel.nota=$('nota').value.trim();carro.push(sel);guardar();cerrar();if(window.fbq)fbq('track','AddToCart',{value:precioLinea(sel)*sel.qty,currency:'COP'})};act()}
 function detalle(it){var p=platos[it.id];var d=[];if(p.tamanos.length>1)d.push(it.tamano);it.adicionales.forEach(function(a){d.push('+ '+a)});it.quitar.forEach(function(q){d.push('sin '+q)});if(it.nota)d.push(it.nota);return d.join(', ')}
-var F={entrega:'domicilio',pago:D.pagos[0]||'Efectivo'};
+var F={entrega:'domicilio',pago:D.pagos[0]||'Efectivo'};var KC='df-cliente-'+D.tienda,YA=null;try{YA=JSON.parse(localStorage.getItem(KC)||'null')}catch(e){}
+if(YA&&typeof YA==='object'){['nombre','tel','barrio','direccion'].forEach(function(k){if(typeof YA[k]==='string')F[k]=YA[k]});if(YA.entrega==='recoger'&&D.recoger)F.entrega='recoger';if(D.pagos.indexOf(YA.pago)>=0)F.pago=YA.pago}
+function recordar(){try{localStorage.setItem(KC,JSON.stringify({nombre:F.nombre,tel:F.tel,entrega:F.entrega,barrio:F.barrio||'',direccion:F.direccion||'',pago:F.pago}))}catch(e){}}
 function domicilio(){if(F.entrega==='recoger')return 0;var b=(F.barrio||'');var z=D.zonas.filter(function(x){return x.barrio===b})[0];if(z)return z.valor;return D.otros==null?0:D.otros}
 function verPedido(){if(!carro.length)return;var h='<div class="hc"><h2 style="margin:4px 0 10px">Tu pedido</h2>';
 carro.forEach(function(it,i){var p=platos[it.id];h+='<div class="li"><span class="q">'+it.qty+'x</span><div class="d">'+e(p.nombre)+(detalle(it)?'<small>'+e(detalle(it))+'</small>':'')+'</div><div style="text-align:right">'+$$(precioLinea(it)*it.qty)+'<br><button data-i="'+i+'">Quitar</button></div></div>'});
@@ -519,7 +525,7 @@ enviar({mesa:D.mesa.id,nombre:F.nombre,notas:F.notas,items:carro},$('enviar'),fu
 abrir('<div class="ok"><div class="e">👨‍🍳</div><h2>¡Tu pedido va a la cocina!</h2><p class="sub">Pedido <b>DF-'+r.numero+'</b> · '+e(D.mesa.nombre)+'. Te lo llevamos a la mesa.</p><button class="bt" style="margin-top:16px;width:100%" id="otro">Pedir algo más</button></div>');$('otro').onclick=cerrar})}}
 function enlazarQuitar(){Array.prototype.forEach.call($('hoja').querySelectorAll('button[data-i]'),function(b){b.onclick=function(){carro.splice(+b.getAttribute('data-i'),1);guardar();if(carro.length)verPedido();else cerrar()}})}
 function datos(){var zonas=D.zonas.map(function(z){return '<option value="'+e(z.barrio)+'"'+(F.barrio===z.barrio?' selected':'')+'>'+e(z.barrio)+' · '+(z.valor?$$(z.valor):'gratis')+'</option>'}).join('');
-var h='<div class="hc"><h2 style="margin:4px 0 4px">Tus datos</h2><p class="sub">Pagas al recibir.</p>';
+var h='<div class="hc"><h2 style="margin:4px 0 4px">Tus datos</h2><p class="sub">Pagas al recibir.'+(YA&&YA.nombre?' Dejamos tus datos de la vez pasada: revisa que estén bien.':'')+'</p>';
 if(D.recoger)h+='<label class="t">¿Cómo lo quieres?</label><div class="seg"><button data-en="domicilio" class="'+(F.entrega==='domicilio'?'on':'')+'">🛵 A domicilio</button><button data-en="recoger" class="'+(F.entrega==='recoger'?'on':'')+'">🏠 Recoger</button></div>';
 h+='<label class="t" for="fn">Nombre</label><input type="text" id="fn" autocomplete="name" value="'+e(F.nombre||'')+'"><label class="t" for="ft">Celular</label><input type="tel" id="ft" inputmode="numeric" autocomplete="tel" placeholder="3001234567" value="'+e(F.tel||'')+'">';
 if(F.entrega==='domicilio'){h+='<label class="t" for="fb">Barrio</label>';
@@ -546,9 +552,9 @@ if(D.vista)return mal('Vista previa: el pedido no se envía.');
 var b=$('enviar');b.disabled=true;b.textContent='Enviando…';
 fetch('/l/api/carta/'+D.tienda+'/pedido',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre:F.nombre,tel:F.tel,entrega:F.entrega,barrio:F.barrio,direccion:F.direccion,pago:F.pago,pagaCon:F.pagaCon,notas:F.notas,items:carro})})
 .then(function(r){return r.json()}).then(function(r){if(r.error){b.disabled=false;b.textContent='Hacer pedido';return mal(r.error)}
-var total=subtotal()+domicilio();if(window.fbq)fbq('track','Purchase',{value:total,currency:'COP'});carro=[];guardar();
-var msg='Hola 👋 Hice el pedido DF-'+r.numero+' desde la carta en línea.';
-abrir('<div class="ok"><div class="e">🎉</div><h2>¡Pedido recibido!</h2><p class="sub">Tu número de pedido es <b>DF-'+r.numero+'</b>. '+(F.entrega==='recoger'?'Te avisamos cuando esté listo para recoger.':'Llega en '+e(D.tiempo)+'.')+'</p>'+(r.whatsapp?'<a class="wa" href="https://wa.me/'+r.whatsapp+'?text='+encodeURIComponent(msg)+'" target="_blank" rel="noopener">Seguir mi pedido por WhatsApp</a><p class="sub" style="margin-top:10px;font-size:12.5px">Escríbenos y te avisamos cuando salga y cuando llegue.</p>':'')+'</div>')})
+var total=subtotal()+domicilio();if(window.fbq)fbq('track','Purchase',{value:total,currency:'COP'});carro=[];guardar();recordar();
+var msg='Hola 👋 Hice el pedido DF-'+r.numero+' desde la carta en línea.',cuando=F.entrega==='recoger'?'cuando esté listo':'cuando salga';
+abrir('<div class="ok"><div class="e">🎉</div><h2>¡Pedido recibido!</h2><p class="sub">Tu número de pedido es <b>DF-'+r.numero+'</b>. '+(F.entrega==='recoger'?'Te avisamos cuando esté listo para recoger.':'Llega en '+e(D.tiempo)+'.')+'</p>'+(r.avisoWA?'<div class="waok">📲 <b>Te enviamos la confirmación a tu WhatsApp</b><br>al '+e(F.tel.replace(/(\\d{3})(\\d{3})(\\d{4})/,'$1 $2 $3'))+'. Por ahí te avisamos '+cuando+'.</div>':'<p class="sub" style="margin-top:12px">Guarda tu número de pedido.'+(r.whatsapp?' ¿Tienes una duda? <a href="https://wa.me/'+r.whatsapp+'?text='+encodeURIComponent(msg)+'" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>.':'')+'</p>')+'</div>')})
 .catch(function(){b.disabled=false;b.textContent='Hacer pedido';mal('No pudimos enviar tu pedido. Revisa tu conexión e intenta de nuevo.')})}}
 $('verPedido').onclick=verPedido;
 // Las categorías se desplazan con JS (en la vista previa del panel, un enlace #… abriría el panel dentro).

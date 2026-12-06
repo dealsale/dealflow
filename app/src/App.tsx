@@ -36,6 +36,8 @@ import { Asistente } from './sections/Asistente';
 import { CRM } from './sections/CRM';
 import { Integraciones } from './sections/Integraciones';
 import { Leads } from './sections/Leads';
+import { RemarketingRest } from './sections/restaurante/RemarketingRest';
+import { ComandasAuto } from './sections/restaurante/ComandasAuto';
 import { Pedidos } from './sections/Pedidos';
 import { Logistica } from './sections/Logistica';
 import { Productos } from './sections/Productos';
@@ -482,7 +484,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.esRestaurante && df.section === 'mesas' && <Mesas irACocina={() => df.go('cocina')} irADiseno={() => df.go('landings')} />}
           {df.isVendedor && df.section === 'logistica' && <Logistica df={df} />}
           {df.isVendedor && df.section === 'pedidos' && <Pedidos df={df} />}
-          {df.isVendedor && df.section === 'leads' && <Leads df={df} />}
+          {df.isVendedor && df.section === 'leads' && (df.esRestaurante ? <RemarketingRest df={df} /> : <Leads df={df} />)}
           {df.isVendedor && df.section === 'crm' && <CRM df={df} />}
           {df.isVendedor && df.section === 'integraciones' && <Integraciones df={df} />}
           {df.isAdmin && <AdminContent df={df} />}
@@ -529,7 +531,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isVendedor && df.section === 'productos' && (df.esRestaurante ? <Carta /> : <Productos df={df} />)}
         {df.isVendedor && df.section === 'crm' && <MCRM df={df} />}
         {df.isVendedor && df.section === 'landings' && (df.esRestaurante ? <EnLinea /> : <Landings df={df} />)}
-        {df.isVendedor && df.section === 'leads' && <MLeads df={df} />}
+        {df.isVendedor && df.section === 'leads' && (df.esRestaurante ? <RemarketingRest df={df} /> : <MLeads df={df} />)}
         {df.isVendedor && df.section === 'asistente' && <Asistente df={df} />}
         {df.isVendedor && df.section === 'whatsapp' && <WhatsAppSection df={df} />}
         {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
@@ -610,6 +612,7 @@ function App() {
       {df.impersonando && <ImpersonationBanner df={df} />}
       {df.isVendedor && <SuscripcionBanner df={df} />}
       <div style={{ flex: 1, minHeight: 0 }}>{isMobile ? <MobileApp df={df} /> : <DesktopApp df={df} />}</div>
+      {df.isVendedor && df.esRestaurante && !df.impersonando && <ComandasAuto />}
       <DialogHost />
       <ProcesoOverlay />
     </div>

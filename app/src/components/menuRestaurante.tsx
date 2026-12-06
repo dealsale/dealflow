@@ -5,7 +5,8 @@ import { IconAsistente, IconCRM, IconComentarios, IconEquipo, IconEstadisticas, 
 
 /**
  * Menú del restaurante: es otro programa, con sus propias pantallas (Cocina, Mesas, Carta…)
- * y sin lo de la tienda online (despachos, leads, biblioteca, DealShop…).
+ * y sin lo de la tienda online (despachos, embudo de leads, biblioteca, DealShop…). En «leads» el
+ * restaurante ve solo el Remarketing (promos a quien ya pidió).
  * Lo usan el menú lateral, el menú flotante y el menú del celular.
  */
 export const MENU_RESTAURANTE: { id: VendedorSection; label: string; icono: () => ReactNode }[] = [
@@ -21,6 +22,7 @@ export const MENU_RESTAURANTE: { id: VendedorSection; label: string; icono: () =
   { id: 'whatsapp', label: 'WhatsApp', icono: () => <IconWhatsApp /> },
   { id: 'comentarios', label: 'Comentarios', icono: () => <IconComentarios /> },
   { id: 'anuncios', label: 'Anuncios', icono: () => <IconEstadisticas /> },
+  { id: 'leads', label: 'Remarketing', icono: () => <Icono nombre="campana" tam={17} grosor={1.8} /> },
   { id: 'equipo', label: 'Equipo', icono: () => <IconEquipo /> },
   { id: 'integraciones', label: 'Integraciones', icono: () => <IconIntegraciones /> },
 ];

@@ -41,16 +41,45 @@ function numVariables(texto: string): number {
 export const ENCABEZADO_IMAGEN = '{{IMAGEN}}';
 const conImagen = (t: PlantillaMaestra) => t.encabezado.trim() === ENCABEZADO_IMAGEN;
 
+/** Plantillas solo para restaurantes: no se mandan a Meta en las tiendas online (y al revés no aplica). */
+export const soloRestaurante = (nombre: string) => /^(rest_|pedido_restaurante_)/.test(nombre);
+const esTiendaRestaurante = (storeId: string) =>
+  (db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(storeId) as { tipo_negocio?: string } | undefined)?.tipo_negocio === 'restaurante';
+/** ¿Esta plantilla va en la cuenta de esta tienda? */
+const vaEnTienda = (nombre: string, storeId: string) => !soloRestaurante(nombre) || esTiendaRestaurante(storeId);
+
+/** Foto de ejemplo para Meta de las promociones de restaurante (una hamburguesa dibujada, sin texto). */
+let fotoComida: Buffer | null = null;
+async function imagenComida(): Promise<Buffer> {
+  if (fotoComida) return fotoComida;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="628" viewBox="0 0 1200 628">
+  <defs><linearGradient id="f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#e8452c"/></linearGradient></defs>
+  <rect width="1200" height="628" fill="url(#f)"/>
+  <circle cx="160" cy="120" r="70" fill="#fff" opacity=".12"/><circle cx="1080" cy="520" r="110" fill="#fff" opacity=".1"/><circle cx="1040" cy="110" r="40" fill="#fff" opacity=".14"/>
+  <ellipse cx="600" cy="520" rx="330" ry="34" fill="#000" opacity=".18"/>
+  <path d="M330 300 Q600 70 870 300 Z" fill="#f4a63a"/>
+  <g fill="#fff3d6"><ellipse cx="500" cy="200" rx="14" ry="7"/><ellipse cx="600" cy="170" rx="14" ry="7"/><ellipse cx="700" cy="200" rx="14" ry="7"/><ellipse cx="560" cy="240" rx="14" ry="7"/><ellipse cx="650" cy="240" rx="14" ry="7"/></g>
+  <path d="M320 300 h560 l-30 30 l-40 -18 l-40 22 l-45 -22 l-45 22 l-45 -22 l-45 22 l-45 -22 l-45 22 l-40 -22 l-40 18 z" fill="#5cb85c"/>
+  <rect x="330" y="320" width="540" height="22" rx="8" fill="#e84c3d"/>
+  <rect x="320" y="340" width="560" height="62" rx="28" fill="#6b3a1f"/>
+  <path d="M330 400 h540 l-20 26 h-500 z" fill="#ffcf3f"/>
+  <path d="M335 420 h530 q0 80 -80 80 h-370 q-80 0 -80 -80 z" fill="#f4a63a"/>
+</svg>`;
+  const sharp = (await import('sharp')).default;
+  fotoComida = await sharp(Buffer.from(svg)).png().toBuffer();
+  return fotoComida;
+}
+
 /**
  * Meta exige una imagen de ejemplo para crear una plantilla con foto: se sube con la API de
  * carga reanudable de la app (META_APP_ID) y se usa el "handle" que devuelve.
  */
-async function subirImagenEjemplo(token: string): Promise<{ handle: string } | { error: string }> {
+async function subirImagenEjemplo(token: string, comida = false): Promise<{ handle: string } | { error: string }> {
   const appId = process.env.META_APP_ID || '';
   if (!appId) return { error: 'Falta META_APP_ID en el servidor para subir la imagen de ejemplo.' };
   try {
-    const img = readFileSync(path.resolve(import.meta.dirname, '../assets/guia-ejemplo.png'));
-    const ini = await fetch(`${GRAPH}/${appId}/uploads?file_name=guia-ejemplo.png&file_length=${img.length}&file_type=image/png`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    const img = comida ? await imagenComida() : readFileSync(path.resolve(import.meta.dirname, '../assets/guia-ejemplo.png'));
+    const ini = await fetch(`${GRAPH}/${appId}/uploads?file_name=${comida ? 'promo-ejemplo.png' : 'guia-ejemplo.png'}&file_length=${img.length}&file_type=image/png`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     const ij = (await ini.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
     if (!ini.ok || !ij.id) return { error: ij.error?.message || 'Meta no abrió la carga de la imagen de ejemplo.' };
     const up = await fetch(`${GRAPH}/${ij.id}`, { method: 'POST', headers: { Authorization: `OAuth ${token}`, file_offset: '0' }, body: new Uint8Array(img) });
@@ -98,7 +127,7 @@ interface GraphResp { id?: string; status?: string; error?: { message?: string; 
 async function publicarEnTienda(wabaId: string, token: string, t: PlantillaMaestra): Promise<{ estado: string; metaId: string; motivo: string }> {
   let handle = '';
   if (conImagen(t)) {
-    const h = await subirImagenEjemplo(token);
+    const h = await subirImagenEjemplo(token, soloRestaurante(t.nombre));
     if ('error' in h) return { estado: 'error', metaId: '', motivo: h.error };
     handle = h.handle;
   }
@@ -205,6 +234,7 @@ export async function publicarEnTodas(templateId: string): Promise<{ total: numb
      ON CONFLICT(template_id, store_id) DO UPDATE SET estado = excluded.estado, meta_id = excluded.meta_id, motivo = excluded.motivo, updated_at = datetime('now')`,
   );
   for (const tienda of tiendas) {
+    if (!vaEnTienda(t.nombre, tienda.store_id)) { saltadas++; continue; } // de restaurante: solo en restaurantes
     if (yaAprobadas.has(tienda.store_id)) { saltadas++; continue; } // ya la tiene aprobada: no la tocamos
     const r = await publicarEnTienda(tienda.waba_id, tienda.access_token, t);
     upsert.run(templateId, tienda.store_id, r.estado, r.metaId, r.motivo);
@@ -231,6 +261,7 @@ export async function publicarTodasEnTienda(storeId: string): Promise<{ total: n
   );
   let exitosas = 0, errores = 0;
   for (const row of plantillas) {
+    if (!vaEnTienda(String(row.nombre), storeId)) continue; // de restaurante: solo en restaurantes
     // Si ya está aprobada para esta tienda, no la tocamos.
     const pub = db.prepare("SELECT estado FROM meta_template_pub WHERE template_id = ? AND store_id = ?").get(row.id, storeId) as { estado: string } | undefined;
     if (pub?.estado === 'aprobada') { exitosas++; continue; }
@@ -294,10 +325,43 @@ export function enviarTodasEnSegundoPlano(): ProgresoEnvio {
   return progresoEnvio;
 }
 
+/**
+ * Manda a Meta las plantillas de restaurante (avisos del pedido y remarketing) que le falten a cada
+ * restaurante con WhatsApp oficial. Las que dieron error se reintentan una vez al día.
+ */
+export async function publicarFaltantesRestaurantes(soloTienda = ''): Promise<number> {
+  const plantillas = (db.prepare('SELECT * FROM meta_templates').all() as Record<string, unknown>[]).filter((r) => soloRestaurante(String(r.nombre)));
+  if (!plantillas.length) return 0;
+  const tiendas = tiendasCloud().filter((t) => esTiendaRestaurante(t.store_id) && (!soloTienda || t.store_id === soloTienda));
+  const upsert = db.prepare(
+    `INSERT INTO meta_template_pub (template_id, store_id, estado, meta_id, motivo, updated_at)
+     VALUES (?,?,?,?,?,datetime('now'))
+     ON CONFLICT(template_id, store_id) DO UPDATE SET estado = excluded.estado, meta_id = excluded.meta_id, motivo = excluded.motivo, updated_at = datetime('now')`,
+  );
+  let n = 0;
+  for (const tienda of tiendas) {
+    for (const row of plantillas) {
+      const pub = db.prepare('SELECT estado, updated_at FROM meta_template_pub WHERE template_id = ? AND store_id = ?').get(row.id, tienda.store_id) as { estado: string; updated_at: string } | undefined;
+      if (pub && !(pub.estado === 'error' && Date.parse(pub.updated_at.replace(' ', 'T') + 'Z') < Date.now() - 24 * 3600_000)) continue;
+      const r = await publicarEnTienda(tienda.waba_id, tienda.access_token, leerPlantilla(row));
+      upsert.run(String(row.id), tienda.store_id, r.estado, r.metaId, r.motivo);
+      n++;
+      await dormir(250);
+    }
+  }
+  if (n) console.log(`[plantillas] restaurantes: ${n} plantilla(s) enviadas a Meta`);
+  return n;
+}
+
 /** Revisa solo el estado de las que no están aprobadas cada 30 min (las aprobaciones de Meta llegan solas). */
 export function iniciarRevisionPlantillas(): void {
   setInterval(() => { if (!progresoEnvio.corriendo) void sincronizarTodas(true).catch(() => {}); }, 30 * 60_000);
   setTimeout(() => { void sincronizarTodas(true).catch(() => {}); }, 90_000);
+  // Plantillas de restaurante: a cada restaurante con WhatsApp oficial se le mandan las que le falten.
+  if (process.env.NODE_ENV === 'production') {
+    setTimeout(() => { void publicarFaltantesRestaurantes().catch((e) => console.warn('[plantillas] restaurantes', e)); }, 3 * 60_000);
+    setInterval(() => { if (!progresoEnvio.corriendo) void publicarFaltantesRestaurantes().catch(() => {}); }, 6 * 3600_000);
+  }
   // Plantillas retiradas: se borran de la cuenta de Meta de cada tienda y de DealFlow (una sola vez).
   if (process.env.NODE_ENV === 'production') setTimeout(() => { void retirarPlantillas(PLANTILLAS_RETIRADAS).catch((e) => console.warn('[plantillas] retirando', e)); }, 2 * 60_000);
 }

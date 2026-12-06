@@ -15,6 +15,8 @@ const ESTADOS_PEDIDO: [string, string][] = [
   ['sin_pedido', 'Nunca ha pedido'], ['Nuevo', 'Nuevo'], ['Confirmado', 'Confirmado'], ['Guía generada', 'Guía generada'], ['En tránsito', 'En tránsito'],
   ['En reparto', 'En reparto'], ['En oficina', 'En oficina'], ['Novedad', 'Novedad'], ['Entregado', 'Entregado'], ['Devuelto', 'Devuelto'], ['Cancelado', 'Cancelado'],
 ];
+/** En el restaurante solo importan estos (no hay guía, transportadora ni devoluciones). */
+const ESTADOS_PEDIDO_REST: [string, string][] = [['sin_pedido', 'Nunca ha pedido'], ['Entregado', 'Ya pidió (entregado)'], ['Cancelado', 'Pedido cancelado']];
 
 /**
  * Campaña de remarketing con una plantilla PROPIA de la tienda aprobada por Meta (la única que se
@@ -31,7 +33,8 @@ const chip = (on: boolean): React.CSSProperties => ({
   borderRadius: 999, padding: '6px 11px', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', color: 'var(--df-text-body)',
 });
 
-export function CampanaPlantilla({ p, onEnviada }: { p: PanelRemarketing; onEnviada: () => void }) {
+export function CampanaPlantilla({ p, onEnviada, restaurante = false }: { p: PanelRemarketing; onEnviada: () => void; restaurante?: boolean }) {
+  const titulos = new Map((p.restaurante || []).map((x) => [x.nombre, x.titulo]));
   const [crear, setCrear] = useState(false);
   const [plantillaId, setPlantillaId] = useState('');
   const [vars, setVars] = useState<VariableRmk[]>([]);
@@ -172,7 +175,7 @@ export function CampanaPlantilla({ p, onEnviada }: { p: PanelRemarketing; onEnvi
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
               <label style={lbl}>1 · Plantilla aprobada</label>
-              <Dropdown value={plantillaId} onChange={setPlantillaId} ariaLabel="Plantilla" options={p.plantillas.map((x) => ({ value: x.id, label: `${x.nombre} · ${x.categoria === 'MARKETING' ? 'Marketing' : x.categoria === 'UTILITY' ? 'Utilidad' : x.categoria}` }))} />
+              <Dropdown value={plantillaId} onChange={setPlantillaId} ariaLabel="Plantilla" options={p.plantillas.map((x) => ({ value: x.id, label: titulos.has(x.nombre) ? `${titulos.get(x.nombre)}${x.encabezadoTipo === 'IMAGE' ? ' 📷' : ''} · lista de DealFlow` : `${x.nombre} · ${x.categoria === 'MARKETING' ? 'Marketing' : x.categoria === 'UTILITY' ? 'Utilidad' : x.categoria}` }))} />
             </div>
             {plantilla && (vars.length > 0 || plantilla.varsEncabezado > 0 || media || botonVar) && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -219,6 +222,12 @@ export function CampanaPlantilla({ p, onEnviada }: { p: PanelRemarketing; onEnvi
                     style={{ border: 'none', borderRadius: 7, padding: '6px 12px', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', background: modo === m ? 'var(--df-purple)' : 'transparent', color: modo === m ? '#fff' : 'var(--df-text-body)' }}>{t}</button>
                 ))}
               </div>
+              {restaurante && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <button type="button" onClick={() => { setModo('filtros'); setEstadosPedido(['Entregado']); setExCompraron(false); }}
+                    style={chip(modo === 'filtros' && estadosPedido.length === 1 && estadosPedido[0] === 'Entregado' && !exCompraron)}>🍽️ A los que ya me pidieron</button>
+                </div>
+              )}
             </div>
 
             {modo === 'filtros' ? (
@@ -299,7 +308,7 @@ export function CampanaPlantilla({ p, onEnviada }: { p: PanelRemarketing; onEnvi
                 <div>
                   <label style={lbl}>Estado de su último pedido</label>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {ESTADOS_PEDIDO.map(([id, t]) => <button key={id} type="button" onClick={() => setEstadosPedido(toggle(estadosPedido, id))} style={chip(estadosPedido.includes(id))}>{t}</button>)}
+                    {(restaurante ? ESTADOS_PEDIDO_REST : ESTADOS_PEDIDO).map(([id, t]) => <button key={id} type="button" onClick={() => setEstadosPedido(toggle(estadosPedido, id))} style={chip(estadosPedido.includes(id))}>{t}</button>)}
                   </div>
                 </div>
 

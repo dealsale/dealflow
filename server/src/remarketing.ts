@@ -451,6 +451,9 @@ export async function crearCampanaPlantilla(storeId: string, d: {
   if (vars.length < p.variables) return { error: `La plantilla "${p.nombre}" tiene ${p.variables} dato(s) para llenar: elige qué va en cada uno.` };
   const sinTexto = vars.findIndex((v) => v.tipo === 'texto' && !String(v.valor || '').trim());
   if (sinTexto >= 0) return { error: `Escribe el texto de {{${sinTexto + 1}}}.` };
+  // Las de restaurante con foto: la foto de ejemplo que se le mostró a Meta es un dibujo, no la promo.
+  if (/^rest_/.test(p.nombre) && p.encabezadoTipo === 'IMAGE' && !d.extra?.mediaId && !/^https?:\/\//i.test(String(d.extra?.media || '').trim()) && !String(d.extra?.media || '').startsWith('/api/media/'))
+    return { error: 'Sube la foto de tu promoción: es lo primero que va a ver el cliente.' };
   const prueba = componentesEnvio(p, vars.map((v) => valorVariable(v, storeId, 'Camila')), d.extra || {});
   if ('error' in prueba) return prueba;
   if (!d.filtro || filtroVacio(d.filtro)) return { error: 'Elige a quién enviarlo: un anuncio, un estado, una etiqueta o los clientes uno por uno.' };
@@ -716,6 +719,13 @@ export async function panelRemarketing(storeId: string, dias = 60) {
       return { ...s, total: ls.length, aptos: ls.filter((l) => !l.excluido).length, ventanaAbierta: ls.filter((l) => !l.excluido && l.ventanaAbierta).length };
     }),
     mensajes: MENSAJES.map((m) => ({ id: m.id, titulo: m.titulo, plantilla: m.plantilla, segmentos: m.segmentos, campos: m.campos, ejemplo: m.texto(['Camila', tiendaDe(storeId), ...(m.id === 'recuperar_pedido' ? ['1× Jean mom fit (Talla 8)', '$129.900'] : m.id === 'seguimos_disponible' ? ['el Jean mom fit'] : m.campos.map((c) => c.ejemplo))]), aprobacion: estadoPlantilla(m.plantilla) })),
+    // Restaurante: sus plantillas de remarketing listas (DealFlow las manda a Meta) y su estado.
+    restaurante: esRest(storeId) ? PLANTILLAS_RESTAURANTE.map((x) => {
+      const t = db.prepare('SELECT cuerpo, ejemplos, encabezado FROM meta_templates WHERE nombre = ?').get(x.nombre) as { cuerpo: string; ejemplos: string; encabezado: string } | undefined;
+      const ej = pj<string[]>(t?.ejemplos || '[]', []);
+      const ejemplo = String(t?.cuerpo || '').replace(/\{\{(\d+)\}\}/g, (_m, n) => (Number(n) === 2 ? tiendaDe(storeId) : ej[Number(n) - 1] || '…'));
+      return { ...x, foto: String(t?.encabezado || '').trim() === '{{IMAGEN}}', ejemplo, ...estadoPlantilla(x.nombre) };
+    }).filter((x) => x.ejemplo) : [],
     automaticos: {
       rescate: resultados("e.store_id = ? AND e.tipo = 'rescate' AND e.creado > datetime('now','-30 days')", [storeId]),
       recuperacion: resultados("e.store_id = ? AND e.tipo IN ('auto1','auto2') AND e.creado > datetime('now','-30 days')", [storeId]),
@@ -726,6 +736,17 @@ export async function panelRemarketing(storeId: string, dias = 60) {
     })),
   };
 }
+
+/** Plantillas de remarketing de los restaurantes (precargadas en seedPlantillas). */
+export const PLANTILLAS_RESTAURANTE = [
+  { nombre: 'rest_promo_foto', titulo: 'Promoción con foto', uso: 'Una promo del día o de la semana (2x1, combo, descuento).' },
+  { nombre: 'rest_te_extranamos_foto', titulo: 'Te extrañamos', uso: 'Para quien ya te pidió y hace rato no vuelve: un regalo para que regrese.' },
+  { nombre: 'rest_plato_nuevo_foto', titulo: 'Plato nuevo', uso: 'Cuenta lo nuevo de la carta, con la foto del plato.' },
+  { nombre: 'rest_fecha_especial_foto', titulo: 'Fecha especial', uso: 'Día de la Madre, Amor y Amistad, partidos, Navidad…' },
+  { nombre: 'rest_fin_de_semana', titulo: 'Plan del fin de semana', uso: 'El combo o la promo del viernes, sábado y domingo.' },
+  { nombre: 'rest_cupon_cliente', titulo: 'Código de descuento', uso: 'Un código para el próximo pedido de quien ya te compró.' },
+];
+const esRest = (storeId: string) => (db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(storeId) as { tipo_negocio?: string } | undefined)?.tipo_negocio === 'restaurante';
 
 /** Vista previa de un segmento (primeros 100). */
 export function vistaSegmento(storeId: string, segmento: Segmento, dias = 60) {

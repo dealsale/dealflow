@@ -108,7 +108,10 @@ api.post('/auth/login', (req, res) => {
   const user: AuthUser = { id: row.id, email: row.email, nombre: row.nombre, role: row.role, storeId: row.store_id, foto: row.foto || undefined };
   if (['ADMIN', 'SUPERADMIN', 'SOPORTE', 'MARKETING'].includes(row.role as string)) registrarAccionEquipo(row.email, `Inicio de sesión (${String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim()})`);
   setAuthCookie(res, user, req.hostname);
-  res.json({ user: { ...user, esDueno: esDuenoDeTienda(user), permisos: permisosDe(user) } });
+  // El tipo de negocio va desde el login: sin él, el panel de un restaurante se pintaba
+  // un momento como tienda online.
+  const tipoNegocio = row.store_id ? ((db.prepare('SELECT tipo_negocio FROM stores WHERE id = ?').get(row.store_id) as { tipo_negocio: string } | undefined)?.tipo_negocio || 'ecommerce') : '';
+  res.json({ user: { ...user, esDueno: esDuenoDeTienda(user), permisos: permisosDe(user), tipoNegocio } });
 });
 
 // Auto-registro público: cualquiera crea su cuenta. Queda SIN plan (bloqueada)
@@ -1216,16 +1219,31 @@ api.put('/restaurante', requireAuth, requireStore, requireOwner, async (req, res
 
 
 // ── Cocina: pedidos activos con sus platos (la pantalla se refresca sola) ─────
+// Cada pedido trae también lo que va en la comanda impresa (celular, dirección, precios).
+const COLS_COCINA = 'id, numero, estado, cliente, tel, direccion, entrega, barrio, pago, domicilio, total, nota, origen, created_at';
+function pedidoCocina(o: Record<string, unknown>) {
+  return {
+    id: o.id, numero: o.numero, estado: o.estado, cliente: o.cliente || '', tel: o.tel || '', direccion: o.entrega === 'mesa' ? '' : o.direccion || '',
+    entrega: o.entrega || 'domicilio', mesa: o.entrega === 'mesa' ? o.barrio : '',
+    barrio: o.entrega === 'mesa' ? '' : o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, total: Number(o.total) || 0, nota: String(o.nota || ''), origen: o.origen || '',
+    creado: String(o.created_at || '').replace(' ', 'T') + 'Z',
+    items: db.prepare('SELECT qty, nombre, precio FROM order_items WHERE order_id = ?').all(o.id) as { qty: number; nombre: string; precio: number }[],
+  };
+}
 api.get('/restaurante/cocina', requireAuth, requireStore, (req, res) => {
   const sid = req.user!.storeId!;
-  const filas = db.prepare(`SELECT id, numero, estado, cliente, entrega, barrio, pago, total, nota, origen, created_at FROM orders
+  const filas = db.prepare(`SELECT ${COLS_COCINA} FROM orders
     WHERE store_id = ? AND estado IN ('Nuevo','Confirmado','En reparto') AND created_at > datetime('now','-24 hours') ORDER BY created_at ASC LIMIT 150`).all(sid) as Record<string, unknown>[];
-  const items = db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?');
-  res.json({ pedidos: filas.map((o) => ({
-    id: o.id, numero: o.numero, estado: o.estado, cliente: o.cliente || '', entrega: o.entrega || 'domicilio', mesa: o.entrega === 'mesa' ? o.barrio : '',
-    barrio: o.entrega === 'mesa' ? '' : o.barrio || '', pago: o.pago || '', total: Number(o.total) || 0, nota: String(o.nota || ''), origen: o.origen || '',
-    creado: String(o.created_at || '').replace(' ', 'T') + 'Z', items: items.all(o.id) as { qty: number; nombre: string }[],
-  })) });
+  const tienda = (db.prepare('SELECT nombre FROM stores WHERE id = ?').get(sid) as { nombre: string } | undefined)?.nombre || '';
+  res.json({ tienda, pedidos: filas.map(pedidoCocina) });
+});
+// Un pedido cualquiera (también los ya entregados) para imprimir su comanda desde el detalle.
+api.get('/restaurante/comanda/:id', requireAuth, requireStore, (req, res) => {
+  const sid = req.user!.storeId!;
+  const o = db.prepare(`SELECT ${COLS_COCINA} FROM orders WHERE id = ? AND store_id = ?`).get(String(req.params.id), sid) as Record<string, unknown> | undefined;
+  if (!o) return res.status(404).json({ error: 'No encontramos ese pedido.' });
+  const tienda = (db.prepare('SELECT nombre FROM stores WHERE id = ?').get(sid) as { nombre: string } | undefined)?.nombre || '';
+  res.json({ tienda, pedido: pedidoCocina(o) });
 });
 
 // ── Resumen del restaurante (hoy en Colombia) ─────────────────────────────
@@ -3977,6 +3995,16 @@ api.get('/contactos/etiquetas', requireAuth, requireStore, async (req, res) => {
 api.delete('/contactos/etiquetas/:etiqueta', requireAuth, requireStore, requireOwner, async (req, res) => {
   const { borrarEtiqueta } = await import('./contactos.js');
   res.json({ ok: true, quitadas: borrarEtiqueta(req.user!.storeId!, String(req.params.etiqueta)) });
+});
+// Restaurante: manda a Meta las plantillas de remarketing (y de avisos) que le falten.
+api.post('/remarketing/plantillas-restaurante', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const sid = req.user!.storeId!;
+  const w = db.prepare('SELECT modo, conectado FROM whatsapp WHERE store_id = ?').get(sid) as { modo: string; conectado: number } | undefined;
+  if (!w?.conectado || w.modo === 'qr') return res.status(400).json({ error: 'Las plantillas necesitan la conexión oficial de WhatsApp. Conéctala primero.' });
+  const m = await import('./metaTemplates.js');
+  const n = await m.publicarFaltantesRestaurantes(sid);
+  void import('./plantillasMeta.js').then((p) => setTimeout(() => void p.sincronizarPlantillasTienda(sid).catch(() => {}), 15_000)).catch(() => {});
+  res.json({ ok: true, enviadas: n });
 });
 api.put('/remarketing/config', requireAuth, requireStore, requireOwner, async (req, res) => {
   const rm = await import('./remarketing.js');

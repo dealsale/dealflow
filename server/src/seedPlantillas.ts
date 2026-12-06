@@ -153,6 +153,24 @@ const PLANTILLAS: Semilla[] = [
     ejemplos: ['Camila', 'el vestido negro talla S'],
     botones: [{ tipo: 'QUICK_REPLY', texto: 'Sí, quiero terminarlo' }, { tipo: 'QUICK_REPLY', texto: 'Ahora no' }],
   },
+  // ── Restaurantes (solo se mandan a Meta en las cuentas de restaurantes) ──
+  {
+    // Confirmación del pedido hecho en la carta en línea: el cliente quizá nunca le ha escrito al
+    // restaurante. Variables: nombre, restaurante, pedido, lo que pidió, total y pago, entrega.
+    nombre: 'pedido_restaurante_recibido', categoria: 'UTILITY', idioma: 'es',
+    cuerpo: 'Hola {{1}} 👋 Te escribimos de {{2}}.\nRecibimos tu pedido {{3}} 🍽️\n\nPediste: {{4}}\nTotal: {{5}}\n{{6}}\n\nTe vamos avisando por aquí. Si tienes una duda, responde este mensaje.',
+    pie: 'Mensaje sobre tu pedido',
+    ejemplos: ['Camila', 'La Parrilla', 'DF-1049', '2× Hamburguesa clásica, 1× Limonada', '$45.000 · Efectivo', '🛵 Llega en 30 a 45 minutos a Calle 45 # 30-12, Laureles'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: '¡Gracias!' }, { tipo: 'QUICK_REPLY', texto: 'Tengo una duda' }],
+  },
+  {
+    // «En camino», «listo para recoger» o «cancelado» cuando el cliente no escribe hace más de 24 h.
+    // Variables: nombre, restaurante, pedido y la frase del estado.
+    nombre: 'pedido_restaurante_estado', categoria: 'UTILITY', idioma: 'es',
+    cuerpo: 'Hola {{1}} 👋 Te escribimos de {{2}}.\nTu pedido {{3}} {{4}}.\n\n¿Alguna duda? Responde este mensaje.',
+    pie: 'Mensaje sobre tu pedido',
+    ejemplos: ['Camila', 'La Parrilla', 'DF-1049', 'va en camino 🛵 Ten listo el pago: $45.000'],
+  },
   // ── Marketing (requieren opt-in) ──
   // Remarketing saliente (remarketing.ts). Mismo texto que el mensaje normal que va cuando
   // la ventana de 24 h está abierta.
@@ -195,6 +213,50 @@ const PLANTILLAS: Semilla[] = [
     pie: 'Responde BAJA para no recibir promociones.',
     ejemplos: ['Camila', '20% en toda la tienda', 'hoy a medianoche'],
     botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero aprovechar' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  // Remarketing de restaurantes (se usan desde Remarketing → campaña con plantilla). Las que tienen
+  // foto arriba ({{IMAGEN}}) piden la foto de la promoción al enviar.
+  {
+    nombre: 'rest_promo_foto', categoria: 'MARKETING', idioma: 'es', encabezado: '{{IMAGEN}}',
+    cuerpo: 'Hola {{1}} 👋 Te escribimos de {{2}}.\nTenemos una promoción para ti: {{3}} 😋\nVálida {{4}}.\n\n¿Te antojaste? Responde este mensaje y te tomamos el pedido.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', '2x1 en hamburguesas clásicas', 'hoy hasta las 10 p. m.'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero pedir' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  {
+    nombre: 'rest_te_extranamos_foto', categoria: 'MARKETING', idioma: 'es', encabezado: '{{IMAGEN}}',
+    cuerpo: 'Hola {{1}} 👋 ¡Te extrañamos en {{2}}!\nComo ya nos pediste antes, tenemos algo especial para ti: {{3}} 🎁\n\nResponde este mensaje y te tomamos el pedido.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', 'domicilio gratis en tu próximo pedido'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero pedir' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  {
+    nombre: 'rest_plato_nuevo_foto', categoria: 'MARKETING', idioma: 'es', encabezado: '{{IMAGEN}}',
+    cuerpo: 'Hola {{1}} 👋 En {{2}} tenemos algo nuevo en la carta: {{3}} 🤤\nPruébalo {{4}}.\n\n¿Te lo llevamos? Responde este mensaje y pide.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', 'la hamburguesa BBQ doble', 'con 20% de descuento esta semana'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero probarlo' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  {
+    nombre: 'rest_fecha_especial_foto', categoria: 'MARKETING', idioma: 'es', encabezado: '{{IMAGEN}}',
+    cuerpo: 'Hola {{1}} 👋 En {{2}} celebramos {{3}} con algo especial: {{4}} 🥳\n\nPide o reserva respondiendo este mensaje.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', 'el Día de la Madre', 'postre gratis para mamá en cada pedido'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero pedir' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  {
+    nombre: 'rest_fin_de_semana', categoria: 'MARKETING', idioma: 'es',
+    cuerpo: '¡Hola {{1}}! 🎉 Este fin de semana en {{2}} tenemos {{3}}.\nPide antes de que se acabe: solo responde este mensaje.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', 'combo familiar con gaseosa de 1.5 L a $59.900'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero pedir' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
+  },
+  {
+    nombre: 'rest_cupon_cliente', categoria: 'MARKETING', idioma: 'es',
+    cuerpo: 'Hola {{1}} 👋 Gracias por pedir en {{2}} 💛\nTe regalamos este código para tu próximo pedido: {{3}}\nÚsalo {{4}}. Responde este mensaje con tu pedido y el código.',
+    pie: 'Responde BAJA para no recibir promociones.',
+    ejemplos: ['Camila', 'La Parrilla', 'PARRILLA10 (10% de descuento)', 'hasta el domingo'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Quiero pedir' }, { tipo: 'QUICK_REPLY', texto: 'BAJA' }],
   },
   {
     nombre: 'carrito_abandonado', categoria: 'MARKETING', idioma: 'es',

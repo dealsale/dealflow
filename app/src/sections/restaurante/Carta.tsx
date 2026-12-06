@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icono, IcoTexto } from '../../components/Icono';
 import { notificar, confirmar, pedirTexto as preguntar } from '../../components/dialogs';
 import { apiCarta, apiGuardarPlato, apiBorrarPlato, apiAgotado, apiCategorias, apiUpload, type Plato, type PlatoNuevo, type PrecioNombre } from '../../lib/api';
@@ -167,6 +168,14 @@ function EditorPlato({ plato, categoria, categorias, onCerrar, onGuardado }: { p
     ? { nombre: plato.nombre, descripcion: plato.descripcion, precio: plato.precio, categoria: plato.categoria, foto: plato.foto, tamanos: plato.tamanos, quitar: plato.quitar, adicionales: plato.adicionales, agotado: plato.agotado, destacado: plato.destacado }
     : { nombre: '', descripcion: '', precio: 0, categoria: categoria || categorias[0] || '', foto: '', tamanos: [], quitar: [], adicionales: [], agotado: false, destacado: false });
   const [conTamanos, setConTamanos] = useState(!!plato?.tamanos.length);
+  // Mientras está abierto, la página de atrás no se mueve; Esc lo cierra.
+  useEffect(() => {
+    const antes = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') onCerrar(); };
+    window.addEventListener('keydown', tecla);
+    return () => { document.body.style.overflow = antes; window.removeEventListener('keydown', tecla); };
+  }, [onCerrar]);
   const [ingrediente, setIngrediente] = useState('');
   const [subiendo, setSubiendo] = useState(false);
   const [guardando, setGuardando] = useState(false);
@@ -199,9 +208,11 @@ function EditorPlato({ plato, categoria, categorias, onCerrar, onGuardado }: { p
     onGuardado();
   };
 
-  return (
+  // Directo sobre la página (no dentro de la pantalla, que tiene animación): así queda centrado
+  // en la pantalla y no abajo, donde había que bajar para encontrarlo.
+  return createPortal(
     <div style={velo} onClick={onCerrar}>
-      <div role="dialog" aria-label={plato ? `Editar ${plato.nombre}` : 'Nuevo plato'} onClick={(e) => e.stopPropagation()} style={ventana}>
+      <div role="dialog" aria-modal="true" aria-label={plato ? `Editar ${plato.nombre}` : 'Nuevo plato'} onClick={(e) => e.stopPropagation()} style={ventana}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '16px 18px', borderBottom: '1px solid var(--df-border)', position: 'sticky', top: 0, background: 'var(--df-surface)', zIndex: 1 }}>
           <div style={{ fontWeight: 800, fontSize: 17, flex: 1 }}>{plato ? 'Editar plato' : 'Nuevo plato'}</div>
           <button onClick={onCerrar} aria-label="Cerrar" style={{ ...btnS, padding: '5px 10px' }}>×</button>
@@ -273,6 +284,7 @@ function EditorPlato({ plato, categoria, categorias, onCerrar, onGuardado }: { p
           <button onClick={onCerrar} style={{ ...btnS, padding: '10px 16px' }}>Cancelar</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

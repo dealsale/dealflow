@@ -1893,7 +1893,7 @@ export function useDealFlowState() {
         return;
       }
       if (r.user.role === 'MARKETING') { location.replace(urlDrive()); return; }
-      completeLogin({ nombre: r.user.nombre, email: r.user.email, role: r.user.role === 'ADMIN' ? 'admin' : r.user.role === 'SUPERADMIN' ? 'superadmin' : r.user.role === 'SOPORTE' ? 'soporte' : 'vendedor', esDueno: r.user.esDueno, foto: r.user.foto, permisos: r.user.permisos });
+      completeLogin({ nombre: r.user.nombre, email: r.user.email, role: r.user.role === 'ADMIN' ? 'admin' : r.user.role === 'SUPERADMIN' ? 'superadmin' : r.user.role === 'SOPORTE' ? 'soporte' : 'vendedor', esDueno: r.user.esDueno, foto: r.user.foto, permisos: r.user.permisos, tipoNegocio: r.user.tipoNegocio });
       return;
     }
     const e = email.trim().toLowerCase();

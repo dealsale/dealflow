@@ -5,7 +5,7 @@ import { CampanaPlantilla } from './CampanaPlantilla';
 import { Dropdown } from './Dropdown';
 import { notificar } from './dialogs';
 import {
-  apiRemarketing, apiRemarketingAccion, apiRemarketingConfig,
+  apiRemarketing, apiRemarketingAccion, apiRemarketingConfig, apiPlantillasRestaurante,
   type PanelRemarketing, type ResultadoRmk,
 } from '../lib/api';
 
@@ -49,7 +49,53 @@ const ESTADO_PLANTILLA: Record<string, [string, string]> = {
   error: ['! No se pudo enviar a Meta', '#B91C1C'], sin_publicar: ['◷ Todavía no se ha enviado a Meta', '#B45309'],
 };
 
-export function Remarketing() {
+/** Restaurante: las plantillas de remarketing que DealFlow deja listas, con su estado en Meta. */
+function PlantillasRestaurante({ p, onCambio }: { p: PanelRemarketing; onCambio: () => void }) {
+  const [enviando, setEnviando] = useState(false);
+  const lista = p.restaurante || [];
+  if (!lista.length) return null;
+  const faltan = lista.some((x) => x.estado === 'sin_publicar' || x.estado === 'error');
+  const pedir = async () => {
+    setEnviando(true);
+    const r = await apiPlantillasRestaurante();
+    setEnviando(false);
+    if (r.error) return notificar(r.error, 'error');
+    notificar(r.data?.enviadas ? '✓ Enviadas a Meta. Suelen aprobarse en minutos o unas horas.' : 'Ya estaban enviadas a Meta.');
+    onCambio();
+  };
+  return (
+    <div style={card}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+        <div style={{ fontWeight: 800, fontSize: 15, flex: 1 }}><IcoTexto n="cupon" />Plantillas listas para tu restaurante</div>
+        {faltan && p.whatsapp === 'oficial' && <button onClick={() => void pedir()} disabled={enviando} style={btnS}>{enviando ? 'Enviando…' : 'Enviar a Meta para aprobar'}</button>}
+      </div>
+      <p style={{ fontSize: 12.5, color: 'var(--df-text-muted)', margin: '0 0 12px', lineHeight: 1.5 }}>
+        Ya vienen escritas: tú solo pones la promo, hasta cuándo es y la foto (en las que tienen 📷). Cuando Meta las aprueba, aparecen abajo en <b>«Campaña con tu plantilla»</b>. Úsalas para tus clientes que ya pidieron o cuando tengas una promoción especial.
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
+        {lista.map((x) => {
+          const [txt, color] = ESTADO_PLANTILLA[x.estado] || ESTADO_PLANTILLA.sin_publicar;
+          return (
+            <div key={x.nombre} style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <b style={{ fontSize: 13.5, flex: 1 }}>{x.titulo}</b>
+                {x.foto && <span title="Lleva foto arriba" style={{ fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '2px 8px', background: 'var(--df-surface-2)' }}>📷 Con foto</span>}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.45 }}>{x.uso}</div>
+              <div style={{ fontSize: 12, background: '#E7FFDB', color: '#111B21', borderRadius: 8, padding: '8px 10px', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                {x.foto && <div style={{ height: 54, borderRadius: 6, background: 'linear-gradient(135deg,#ff8a3d,#e8452c)', marginBottom: 6, display: 'grid', placeItems: 'center', color: '#fff', fontSize: 11, fontWeight: 700 }}>Tu foto aquí</div>}
+                {x.ejemplo}
+              </div>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color }}>{txt}{x.motivo ? ` · ${x.motivo}` : ''}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function Remarketing({ restaurante = false }: { restaurante?: boolean } = {}) {
   const [p, setP] = useState<PanelRemarketing | null>(null);
   const [dias] = useState(60);
   const cargar = () => void apiRemarketing(dias).then((r) => r.data && setP(r.data));
@@ -74,8 +120,10 @@ export function Remarketing() {
         </div>
       )}
 
-      {/* Automático */}
-      <div style={card}>
+      {restaurante && <PlantillasRestaurante p={p} onCambio={cargar} />}
+
+      {/* Automático (de la tienda online: datos de envío sin confirmar) */}
+      {!restaurante && <div style={card}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 4 }}><IcoTexto n="bot" />Automático</div>
         <p style={{ fontSize: 12.5, color: 'var(--df-text-muted)', margin: '0 0 14px', lineHeight: 1.5 }}>Para los clientes que ya dieron sus datos y no terminaron la compra. Corre solo; si el cliente responde, el asistente sigue la conversación y cierra el pedido.</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -98,13 +146,13 @@ export function Remarketing() {
             <div style={{ marginTop: 8, marginLeft: 52 }}><Cifras r={p.automaticos.recuperacion} /></div>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Contactos importados y etiquetas */}
       <ImportarContactos etiquetas={p.etiquetas} onCambio={cargar} />
 
       {/* Campaña con plantilla propia aprobada por Meta */}
-      <CampanaPlantilla p={p} onEnviada={cargar} />
+      <CampanaPlantilla p={p} onEnviada={cargar} restaurante={restaurante} />
 
       {/* Historial de envíos */}
       {p.campanas.length > 0 && (

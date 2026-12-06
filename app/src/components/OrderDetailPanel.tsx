@@ -10,7 +10,15 @@ import { OrdenarDireccion } from './DireccionPedido';
 import { HistorialClienteCard, useHistorialCliente, confirmarSiDevolvio, AvisoDevolucionPropia } from './HistorialCliente';
 import { confirmar, pedirTexto, notificar } from './dialogs';
 import { enProceso, ProcesoPedido } from './Proceso';
-import { apiRegistroPedido, apiDatosRemitente, apiCambioResuelto, type EventoPedido } from '../lib/api';
+import { apiRegistroPedido, apiDatosRemitente, apiCambioResuelto, apiComanda, type EventoPedido } from '../lib/api';
+import { imprimirComanda } from '../lib/comanda';
+
+/** Imprime la comanda de un pedido del restaurante (con los datos frescos del servidor). */
+async function imprimirComandaDe(id: string) {
+  const r = await apiComanda(id);
+  if (!r.data) { notificar(r.error || 'No pudimos preparar la comanda.', 'error'); return; }
+  void imprimirComanda(r.data.pedido, r.data.tienda);
+}
 import { servicioMasLiviano } from '../lib/servicioLiviano';
 import { apiEffiAnular, apiShopifyReenviarConfirmacion, apiGuiaManual, apiEffiConveniosConocidos, apiVariantesFaltantes, apiCorregirVariante, type VarianteFaltante } from '../lib/api';
 import { apiEffiCotizar, type OpcionCotizadaEffi } from '../lib/api';
@@ -1298,9 +1306,12 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
               <div style={{ background: 'var(--df-surface-2)', border: '1px solid var(--df-border)', borderRadius: 10, padding: 12, marginBottom: 16, fontSize: 13, lineHeight: 1.6 }}>
                 <div><b>{sel.entrega === 'mesa' ? `🍽️ ${sel.barrio || 'Mesa'}` : sel.entrega === 'recoger' ? 'Recoge en el local' : 'Domicilio'}</b>{sel.entrega === 'domicilio' || !sel.entrega ? `${sel.barrio ? ` · ${sel.barrio}` : ''} · ${sel.domicilio ? '$' + sel.domicilio.toLocaleString('es-CO') : 'gratis'}` : ''}</div>
                 {sel.pago && <div>Pago: <b>{sel.pago}</b></div>}
-                {sel.pasoRest && df.puede('pedidos_editar') && (
-                  <button onClick={() => sel.setEstado(sel.pasoRest!.estado)} style={{ marginTop: 10, border: 'none', borderRadius: 8, padding: '8px 16px', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, cursor: 'pointer', background: 'var(--df-brand)', color: '#fff' }}>{sel.pasoRest.label}</button>
-                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                  {sel.pasoRest && df.puede('pedidos_editar') && (
+                    <button onClick={() => sel.setEstado(sel.pasoRest!.estado)} style={{ border: 'none', borderRadius: 8, padding: '8px 16px', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, cursor: 'pointer', background: 'var(--df-brand)', color: '#fff' }}>{sel.pasoRest.label}</button>
+                  )}
+                  <button onClick={() => void imprimirComandaDe(String(sel.id))} style={{ border: '1px solid var(--df-border)', borderRadius: 8, padding: '8px 14px', fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer', background: 'var(--df-surface)', color: 'var(--df-text)', display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icono nombre="imprimir" tam={14} />Imprimir comanda</button>
+                </div>
               </div>
             </>
           ) : (

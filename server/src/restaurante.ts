@@ -197,6 +197,19 @@ function pedidosRecientes(storeId: string, leadId: string): { numero: number; es
   return filas.map((o) => ({ ...o, items: (db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?').all(o.id) as { qty: number; nombre: string }[]).map((i) => `${i.qty}x ${i.nombre}`).join(', ') }));
 }
 
+/**
+ * Dirección y barrio del último domicilio del cliente (por su chat o su celular, de cualquier fecha),
+ * para no volver a preguntárselo todo: el bot le ofrece enviarlo al mismo lugar.
+ */
+export function ultimaEntrega(storeId: string, leadId: string): { cliente: string; direccion: string; barrio: string } | null {
+  const l = db.prepare('SELECT tel FROM leads WHERE id = ? AND store_id = ?').get(leadId, storeId) as { tel: string } | undefined;
+  const tel = String(l?.tel || '').replace(/\D/g, '').slice(-10);
+  const o = db.prepare(`SELECT cliente, direccion, barrio FROM orders WHERE store_id = ? AND entrega = 'domicilio' AND direccion != '' AND estado NOT IN ('Cancelado','Devuelto')
+      AND (lead_id = ? OR (? != '' AND REPLACE(REPLACE(REPLACE(tel,' ',''),'+',''),'-','') LIKE ?)) ORDER BY created_at DESC LIMIT 1`)
+    .get(storeId, leadId, tel.length === 10 ? tel : '', `%${tel}`) as { cliente: string; direccion: string; barrio: string } | undefined;
+  return o ? { cliente: o.cliente || '', direccion: o.direccion, barrio: o.barrio || '' } : null;
+}
+
 /** Lo que el asistente debe saber del restaurante (va en su prompt, después de la carta). */
 export function contextoBot(storeId: string, leadId = ''): string {
   const cfg = cfgRestaurante(storeId);
@@ -206,6 +219,11 @@ export function contextoBot(storeId: string, leadId = ''): string {
   if (recientes.length) {
     lineas.push('- PEDIDOS QUE ESTE CLIENTE YA HIZO HOY (ya están registrados: NO los registres otra vez; si pregunta, dile en qué van):');
     for (const o of recientes) lineas.push(`  · DF-${o.numero} (${ETIQUETA_ESTADO[o.estado] || o.estado}${o.origen === 'web' ? ', lo hizo en la carta en línea' : ''}): ${o.items}. Total ${pesos(o.total)}.`);
+  }
+  const ultima = leadId ? ultimaEntrega(storeId, leadId) : null;
+  if (ultima) {
+    lineas.push(`- CLIENTE QUE YA NOS PIDIÓ A DOMICILIO. La última vez fue a: ${ultima.direccion}${ultima.barrio ? `, barrio ${ultima.barrio}` : ''}${ultima.cliente ? ` (a nombre de ${ultima.cliente})` : ''}.`);
+    lineas.push('  Si pide a domicilio, no le vuelvas a pedir todo: pregúntale si se lo enviamos a esa misma dirección. Si dice que sí, usa esa dirección, ese barrio y ese nombre tal cual. Si da otra, usa la nueva.');
   }
   if (cfg.ciudad) lineas.push(`- Ciudad: ${cfg.ciudad}${cfg.departamento ? `, ${cfg.departamento}` : ''}. Solo hacemos domicilios en esta ciudad.`);
   if (cfg.zonas.length) {
@@ -472,8 +490,8 @@ export async function crearPedidoRestaurante(storeId: string, lead: Lead, inner:
 }
 
 /**
- * Aviso al cliente cuando cambia el estado de un pedido de restaurante. Solo por el chat (el cliente
- * acaba de escribir): nada de plantillas ni seguimientos. «En preparación» no se avisa, para no pasar
+ * Aviso al cliente cuando cambia el estado de un pedido de restaurante. Por el chat y, si el cliente no
+ * escribe hace más de 24 h, con plantilla (solo «en camino / listo» y «cancelado»). Sin seguimientos. «En preparación» no se avisa, para no pasar
  * de 2 mensajes al día (regla anti-baneo): se avisa cuando sale y cuando se entrega.
  * A diferencia de la tienda online, también se avisa entre 9 p. m. y 7 a. m.
  */
@@ -503,14 +521,95 @@ export async function avisoRestaurante(storeId: string, o: Record<string, unknow
   if (frenoSpam(storeId)) return { resultado: 'omitido', detalle: `Aviso ${MOTIVO_SPAM}.` };
   const permiso = puedeEscribirle(storeId, chat.tel, chat.id);
   if (!permiso.ok) return { resultado: 'omitido', detalle: `No se le escribe: ${permiso.motivo}.` };
-  const { sendWhatsappText } = await import('./wa.js');
+  const { sendWhatsappText, sendWhatsappTemplate } = await import('./wa.js');
   const envio = await sendWhatsappText(storeId, chat.wa_id || chat.tel, msg, chat.tel);
-  if (!envio.ok) return { resultado: 'omitido', detalle: envio.bloqueadoVentana ? 'El cliente no escribe hace más de 24 h: no se le avisa.' : `WhatsApp no lo envió: ${envio.error || 'error'}` };
+  if (!envio.ok && envio.bloqueadoVentana) {
+    // El cliente no escribe hace más de 24 h (p. ej. pidió por la carta en línea y no respondió la
+    // confirmación): «en camino», «listo» y «cancelado» salen con plantilla. «Entregado» no.
+    const frases: Record<string, string> = {
+      'En reparto': recoger ? 'ya está listo para recoger 🍽️ ¡Te esperamos!' : `va en camino 🛵${efectivo ? ` Ten listo el pago: ${pesos(Number(o.total) || 0)}` : ''}`,
+      Cancelado: 'fue cancelado. Si fue un error, respóndenos por aquí',
+    };
+    const { plantillaAprobada } = await import('./avisoGuia.js');
+    const pl = frases[estado] ? plantillaAprobada(storeId, PLANTILLA_REST_ESTADO) : null;
+    if (!pl) return { resultado: 'omitido', detalle: frases[estado] ? `El cliente no escribe hace más de 24 h y la plantilla «${PLANTILLA_REST_ESTADO}» aún no está aprobada en Meta: no se le avisa.` : 'El cliente no escribe hace más de 24 h: no se le avisa.' };
+    const r = await sendWhatsappTemplate(storeId, chat.wa_id || chat.tel, pl, [nombre || 'hola', tienda || 'el restaurante', num, frases[estado]], chat.tel);
+    if (!r.ok) return { resultado: 'omitido', detalle: `WhatsApp no envió la plantilla: ${r.error || 'error'}` };
+    if (!r.repetido) {
+      db.prepare("INSERT INTO messages (id, lead_id, de, texto, estado, wa_msg_id) VALUES (?,?,'bot',?,'enviado',?)").run(uid(), chat.id, r.textoRender || msg, r.wamid || null);
+      contarProactivo(storeId, chat.tel, 'estado');
+    }
+    return { resultado: 'enviado', detalle: 'Aviso del restaurante con plantilla (el cliente no escribía hace más de 24 h).' };
+  }
+  if (!envio.ok) return { resultado: 'omitido', detalle: `WhatsApp no lo envió: ${envio.error || 'error'}` };
   if (!envio.repetido) {
     db.prepare("INSERT INTO messages (id, lead_id, de, texto, estado, wa_msg_id) VALUES (?,?,'bot',?,'enviado',?)").run(uid(), chat.id, msg, envio.wamid || null);
     contarProactivo(storeId, chat.tel, 'estado');
   }
   return { resultado: 'enviado', detalle: 'Aviso del restaurante por el chat.' };
+}
+
+/** Plantillas de WhatsApp del restaurante (precargadas en seedPlantillas). */
+export const PLANTILLA_REST_RECIBIDO = 'pedido_restaurante_recibido';
+export const PLANTILLA_REST_ESTADO = 'pedido_restaurante_estado';
+
+/**
+ * Confirmación del pedido que entró por la carta en línea: el bot se la manda al cliente apenas
+ * pide, aunque nunca le haya escrito al restaurante (por eso va con plantilla). Si el cliente
+ * toca un botón o responde, se abre el chat y los avisos siguientes salen como mensaje normal.
+ * Como los demás avisos del restaurante, también sale de noche; cuenta para el tope de 2 al día.
+ */
+export async function confirmarPedidoWeb(storeId: string, orderId: string): Promise<{ enviado: boolean; detalle: string }> {
+  const o = db.prepare('SELECT * FROM orders WHERE id = ? AND store_id = ?').get(orderId, storeId) as Record<string, unknown> | undefined;
+  if (!o) return { enviado: false, detalle: 'Pedido no encontrado.' };
+  const tel = String(o.tel || '').replace(/\D/g, '').slice(-10);
+  if (!/^3\d{9}$/.test(tel)) return { enviado: false, detalle: 'El celular del pedido no es válido.' };
+  const wa = '57' + tel;
+  const num = `DF-${String(o.numero)}`;
+  const items = db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?').all(orderId) as { qty: number; nombre: string }[];
+  const tienda = (db.prepare('SELECT nombre FROM stores WHERE id = ?').get(storeId) as { nombre: string } | undefined)?.nombre || 'el restaurante';
+  const cliente = String(o.cliente || '').trim();
+  const nombre = cliente.split(/\s+/)[0] || 'hola';
+  const recoger = String(o.entrega || '') === 'recoger';
+  const cfg = cfgRestaurante(storeId);
+  // WhatsApp no acepta saltos de línea dentro de una variable: cada dato va en una sola línea.
+  const linea = (v: string, max: number) => v.replace(/\s+/g, ' ').trim().slice(0, max) || '—';
+  const pedido = linea(items.map((i) => `${i.qty}× ${i.nombre}`).join(', '), 300);
+  const porConfirmar = /valor por confirmar/.test(String(o.nota || ''));
+  const total = linea(`${pesos(Number(o.total) || 0)}${porConfirmar ? ' + domicilio (te confirmamos el valor)' : ''} · ${String(o.pago || 'Efectivo')}`, 120);
+  const entrega = recoger
+    ? '🏠 Lo recoges en el local'
+    : linea(`🛵 Llega en ${cfg.tiempo} a ${String(o.direccion || '')}${o.barrio ? `, ${String(o.barrio)}` : ''}`, 200);
+
+  const { ensureLead, sendWhatsappTemplate, sendWhatsappText, marcarEnviado } = await import('./wa.js');
+  const { id: leadId } = ensureLead(storeId, wa, cliente, '+' + wa);
+  db.prepare('UPDATE orders SET lead_id = ? WHERE id = ?').run(leadId, orderId);
+  db.prepare('UPDATE leads SET seguimiento_nivel = 3 WHERE id = ?').run(leadId); // sin «¿sigues ahí?»: ya pidió
+  const nota = (titulo: string, detalle: string, ok: boolean) => trazar(storeId, orderId, { etapa: 'pedido', nivel: ok ? 'ok' : 'warn', titulo, detalle });
+
+  const { puedeEscribirle, contarProactivo, frenoSpam, MOTIVO_SPAM } = await import('./calidad.js');
+  if (frenoSpam(storeId)) { nota('No se envió la confirmación por WhatsApp', `Confirmación ${MOTIVO_SPAM}.`, false); return { enviado: false, detalle: MOTIVO_SPAM }; }
+  const permiso = puedeEscribirle(storeId, wa, leadId);
+  if (!permiso.ok) { nota('No se envió la confirmación por WhatsApp', permiso.motivo, false); return { enviado: false, detalle: permiso.motivo }; }
+
+  const { plantillaAprobada } = await import('./avisoGuia.js');
+  const pl = plantillaAprobada(storeId, PLANTILLA_REST_RECIBIDO);
+  const texto = `Hola ${nombre} 👋 Te escribimos de ${tienda}.\nRecibimos tu pedido ${num} 🍽️\n\nPediste: ${pedido}\nTotal: ${total}\n${entrega}\n\nTe vamos avisando por aquí. Si tienes una duda, responde este mensaje.`;
+  let r: { ok: boolean; error?: string; wamid?: string; repetido?: boolean; bloqueadoVentana?: boolean; textoRender?: string };
+  if (pl) r = await sendWhatsappTemplate(storeId, wa, pl, [nombre, tienda, num, pedido, total, entrega], wa);
+  else r = await sendWhatsappText(storeId, wa, texto, wa); // sin plantilla aprobada solo sale si escribió en las últimas 24 h
+  const mid = uid();
+  db.prepare("INSERT INTO messages (id, lead_id, de, texto) VALUES (?,?, 'bot', ?)").run(mid, leadId, r.textoRender || texto);
+  marcarEnviado(mid, r);
+  if (r.ok) {
+    if (!r.repetido) contarProactivo(storeId, wa, 'confirmacion');
+    nota('Confirmación enviada por WhatsApp', pl ? `Plantilla ${PLANTILLA_REST_RECIBIDO}` : 'Mensaje normal (el cliente había escrito en las últimas 24 h)', true);
+    return { enviado: true, detalle: '' };
+  }
+  const motivo = pl ? `WhatsApp rechazó la plantilla: ${r.error || 'error'}` : !r.bloqueadoVentana && r.error ? r.error : `La plantilla «${PLANTILLA_REST_RECIBIDO}» aún no está aprobada en Meta y el cliente no te ha escrito, así que WhatsApp no deja escribirle.`;
+  nota('No se envió la confirmación por WhatsApp', motivo, false);
+  registrarLog(storeId, 'warn', 'pedido', `${num}: no le llegó al cliente la confirmación por WhatsApp (${motivo.slice(0, 180)})`, leadId);
+  return { enviado: false, detalle: motivo };
 }
 
 /** ¿La tienda es un restaurante? */

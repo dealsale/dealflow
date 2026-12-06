@@ -14,7 +14,7 @@ import {
   MousePointer2, Hand, MicOff, ScreenShare, Square, Volume2,
   BookOpen, Library, Code, Smartphone, Monitor,
   Info, Trophy, Sun, Scissors,
-  Folder, KeyRound, Coffee, Film, Contact, Dices, Siren, Star, MonitorDown,
+  Folder, KeyRound, Coffee, Film, Contact, Dices, Siren, Star, MonitorDown, Printer,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -57,7 +57,7 @@ export const ICONOS = {
   // Llamadas de soporte
   puntero: MousePointer2, soltar: Hand, silenciarMic: MicOff, compartirPantalla: ScreenShare, detener: Square, altavoz: Volume2,
   // Tienda en línea
-  libro: BookOpen, biblioteca: Library, codigo: Code, celular: Smartphone, pantalla: Monitor,
+  libro: BookOpen, biblioteca: Library, codigo: Code, celular: Smartphone, pantalla: Monitor, imprimir: Printer,
   // Anuncios
   info: Info, trofeo: Trophy, sol: Sun, tijera: Scissors,
   // Varios

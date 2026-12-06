@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Icono, IcoTexto } from '../../components/Icono';
 import { notificar } from '../../components/dialogs';
 import { apiCocina, apiOrderEstado, type PedidoCocina } from '../../lib/api';
+import { anchoRollo, comandaAutomatica, guardarAnchoRollo, guardarComandaAutomatica, imprimirComanda, type AnchoRollo } from '../../lib/comanda';
 import { btnS, h1, sub, pesos } from './estilos';
 
 /**
  * Pantalla de cocina: los pedidos activos en tres columnas (Recibidos → En preparación → Listos).
  * Se refresca sola cada pocos segundos y suena cuando entra un pedido nuevo.
+ * Cada pedido tiene su botón para imprimir la comanda, y se puede dejar que se impriman solas.
  */
 const COLUMNAS: { estado: string; titulo: string; color: string }[] = [
   { estado: 'Nuevo', titulo: 'Recibidos', color: '#F59E0B' },
@@ -35,6 +37,9 @@ const notaCocina = (nota: string) => nota.split('|').map((x) => x.trim()).filter
 
 export function Cocina() {
   const [pedidos, setPedidos] = useState<PedidoCocina[] | null>(null);
+  const [tienda, setTienda] = useState('');
+  const [auto, setAuto] = useState(comandaAutomatica);
+  const [ancho, setAncho] = useState<AnchoRollo>(anchoRollo);
   const [sonido, setSonido] = useState(() => localStorage.getItem('df-cocina-sonido') === '1');
   const [, setReloj] = useState(0);
   const vistos = useRef<Set<string> | null>(null);
@@ -48,6 +53,7 @@ export function Cocina() {
     if (nuevos.length && sonidoRef.current) pitido();
     vistos.current = new Set(r.data.pedidos.map((p) => p.id));
     setPedidos(r.data.pedidos);
+    setTienda(r.data.tienda || '');
   };
   useEffect(() => {
     void cargar();
@@ -63,6 +69,11 @@ export function Cocina() {
     void cargar();
   };
   const alternarSonido = () => { const v = !sonido; setSonido(v); localStorage.setItem('df-cocina-sonido', v ? '1' : '0'); if (v) pitido(); };
+  const alternarAuto = () => {
+    const v = !auto; setAuto(v); guardarComandaAutomatica(v);
+    notificar(v ? 'Listo: la comanda de cada pedido nuevo se imprime sola mientras el panel esté abierto en este computador.' : 'Las comandas ya no se imprimen solas.', 'info');
+  };
+  const cambiarAncho = (a: AnchoRollo) => { setAncho(a); guardarAnchoRollo(a); };
   const pantallaCompleta = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()); };
 
   const siguiente = (p: PedidoCocina): { label: string; estado: string } | null => {
@@ -84,6 +95,29 @@ export function Cocina() {
           </button>
           <button onClick={pantallaCompleta} style={{ ...btnS, padding: '9px 13px' }}><IcoTexto n="pantalla" tam={14} />Pantalla completa</button>
         </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'var(--df-surface)', border: '1px solid var(--df-border)', borderRadius: 12, padding: '10px 12px' }}>
+        <b style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icono nombre="imprimir" tam={15} />Comandas</b>
+        <button onClick={alternarAuto} aria-pressed={auto} style={{ ...btnS, padding: '7px 12px', ...(auto ? { borderColor: 'var(--df-brand)', color: 'var(--df-brand-dark, var(--df-brand))', fontWeight: 800 } : {}) }}>
+          {auto ? '✓ Se imprimen solas' : 'Imprimir solas al llegar'}
+        </button>
+        <label style={{ fontSize: 13, color: 'var(--df-text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          Rollo
+          <select value={ancho} onChange={(e) => cambiarAncho(e.target.value as AnchoRollo)} style={{ ...btnS, padding: '6px 8px' }}>
+            <option value="80">80 mm</option>
+            <option value="58">58 mm</option>
+          </select>
+        </label>
+        <details style={{ fontSize: 12.5, color: 'var(--df-text-muted)', flex: '1 1 100%' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 700 }}>¿Cómo hago para que salgan sin preguntar?</summary>
+          <ol style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 3 }}>
+            <li>En Windows, pon la impresora de comandas como <b>impresora predeterminada</b>.</li>
+            <li>Haz un acceso directo de Google Chrome en el escritorio. Clic derecho → Propiedades, y en «Destino» agrega al final, después de un espacio: <code>--kiosk-printing</code></li>
+            <li>Cierra Chrome del todo y abre DealFlow desde ese acceso directo. Deja el panel abierto (en cualquier pantalla): cada pedido nuevo sale impreso solo.</li>
+          </ol>
+          <div style={{ marginTop: 4 }}>Esta opción y el tamaño del rollo se guardan en este computador. Si la prendes en dos computadores, la comanda sale en los dos.</div>
+        </details>
       </div>
 
       {!pedidos ? <div style={{ color: 'var(--df-text-muted)' }}>Cargando…</div> : (
@@ -114,6 +148,7 @@ export function Cocina() {
                           <span style={{ marginLeft: 'auto', fontSize: 12.5, fontWeight: 700, color: tarde ? 'var(--df-danger-dark)' : 'var(--df-text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <Icono nombre="reloj" tam={13} />{min < 1 ? 'ahora' : `${min} min`}
                           </span>
+                          <button onClick={() => void imprimirComanda(p, tienda)} title="Imprimir comanda" aria-label={`Imprimir comanda DF-${p.numero}`} style={{ ...btnS, padding: '5px 7px', lineHeight: 0 }}><Icono nombre="imprimir" tam={15} /></button>
                         </div>
                         <ul style={{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 4 }}>
                           {p.items.map((it, i) => (

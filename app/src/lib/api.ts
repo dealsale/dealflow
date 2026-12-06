@@ -1441,6 +1441,8 @@ export interface PanelRemarketing {
   plantillas: PlantillaRmk[];
   puedeCrearPlantillas: boolean;
   puedeAdjuntarDocumentos?: boolean;
+  /** Restaurante: sus plantillas de remarketing listas y su estado en Meta. */
+  restaurante?: { nombre: string; titulo: string; uso: string; foto: boolean; ejemplo: string; estado: string; motivo: string }[];
 }
 /** Plantilla propia de la tienda aprobada por Meta (la única que se puede usar en campañas). */
 export interface PlantillaRmk {
@@ -1468,6 +1470,7 @@ export const apiImportarContactos = (d: { filas: { nombre: string; telefono: str
 export const apiBorrarEtiqueta = (etiqueta: string) => req<{ ok: true; quitadas: number }>(`/api/contactos/etiquetas/${encodeURIComponent(etiqueta)}`, 'DELETE');
 export interface LeadRmk { id: string; nombre: string; tel: string; ultimo: string; ultCliente: string; excluido: string; ventanaAbierta: boolean }
 export const apiRemarketing = (dias = 60) => req<PanelRemarketing>(`/api/remarketing?dias=${dias}`, 'GET');
+export const apiPlantillasRestaurante = () => req<{ ok: true; enviadas: number }>('/api/remarketing/plantillas-restaurante', 'POST', {});
 export const apiRemarketingConfig = (p: Partial<CfgRemarketing>) => req<{ cfg: CfgRemarketing }>('/api/remarketing/config', 'PUT', p);
 export const apiRemarketingSegmento = (id: SegmentoRmk, dias = 60) => req<{ leads: LeadRmk[] }>(`/api/remarketing/segmento/${id}?dias=${dias}`, 'GET');
 export const apiRemarketingCampana = (d: { segmento: SegmentoRmk; mensaje: string; campos: Record<string, string>; dias: number; limite: number }) => req<{ ok: true; id: string; encolados: number; excluidos: number }>('/api/remarketing/campanas', 'POST', d);
@@ -1785,8 +1788,9 @@ export interface MesaQR { id: string; nombre: string; url: string; qr: string }
 export interface MesasRespuesta { mesas: MesaQR[]; diseno: DisenoQR; acento: string; logo: string }
 export const apiMesas = () => req<MesasRespuesta>('/api/restaurante/mesas', 'GET');
 export const apiGuardarMesas = (mesas: { id?: string; nombre: string }[]) => req<MesasRespuesta>('/api/restaurante/mesas', 'PUT', { mesas });
-export interface PedidoCocina { id: string; numero: number; estado: string; cliente: string; entrega: string; mesa: string; barrio: string; pago: string; total: number; nota: string; origen: string; creado: string; items: { qty: number; nombre: string }[] }
-export const apiCocina = () => req<{ pedidos: PedidoCocina[] }>('/api/restaurante/cocina', 'GET');
+export interface PedidoCocina { id: string; numero: number; estado: string; cliente: string; tel: string; direccion: string; entrega: string; mesa: string; barrio: string; pago: string; domicilio: number; total: number; nota: string; origen: string; creado: string; items: { qty: number; nombre: string; precio: number }[] }
+export const apiCocina = () => req<{ tienda: string; pedidos: PedidoCocina[] }>('/api/restaurante/cocina', 'GET');
+export const apiComanda = (id: string) => req<{ tienda: string; pedido: PedidoCocina }>(`/api/restaurante/comanda/${encodeURIComponent(id)}`, 'GET');
 export interface ResumenRestaurante { hoy: { pedidos: number; ventas: number; ticket: number }; ayer: { pedidos: number; ventas: number }; activos: { recibidos: number; preparando: number; listos: number }; origen: { whatsapp: number; web: number; mesa: number }; top: { nombre: string; qty: number }[]; agotados: number; abierto: boolean; abre: string; mesas: number; platos: number }
 export const apiResumenRestaurante = () => req<ResumenRestaurante>('/api/restaurante/resumen', 'GET');
 
