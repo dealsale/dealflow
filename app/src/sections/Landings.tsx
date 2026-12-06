@@ -8,7 +8,6 @@ import {
 } from '../lib/api';
 import type { MembresiaTienda, TiendaConfig, DominioLandings, Landing, LandingBundle, LandingComentario, LandingDatos, LandingResumen } from '../lib/api';
 import { confirmar, notificar } from '../components/dialogs';
-import { BibliotecaLandingsModal } from '../components/BibliotecaLandings';
 import { LandingCodigo } from '../components/LandingCodigo';
 import { ApiConversionesMeta } from '../components/ApiConversionesMeta';
 import { SelectorPixel } from '../components/SelectorPixel';
@@ -88,7 +87,6 @@ function Lista({ df, onAbrir }: { df: DealFlowState; onAbrir: (id: string) => vo
   const [membresia, setMembresia] = useState<MembresiaTienda | null>(null);
   const [tienda, setTienda] = useState<TiendaConfig | null>(null);
   const [creando, setCreando] = useState(false);
-  const [biblioteca, setBiblioteca] = useState(false);
   const [plantillas, setPlantillas] = useState(false);
   const [dominio, setDominio] = useState<DominioLandings | null>(null);
   const cargar = async () => { const r = await apiLandings(); if (r.data) { setLista(r.data.landings); setMembresia(r.data.membresia); setDominio(r.data.dominio); setTienda(r.data.tienda); } else notificar(r.error || 'No se pudo cargar tu tienda.', 'error'); };
@@ -112,7 +110,6 @@ function Lista({ df, onAbrir }: { df: DealFlowState; onAbrir: (id: string) => vo
         <a href="/tutorial-tienda-en-linea" target="_blank" rel="noreferrer" style={{ ...btn, padding: '10px 14px', fontSize: 13.5, textDecoration: 'none' }}><IcoTexto n="libro" />Ver tutorial</a>
         {dominio && membresia?.activa && (dominio.estado === 'activo' || dominio.raiz) && <a href={`https://${dominio.estado === 'activo' ? dominio.dominio : `${dominio.sub}.${dominio.raiz}`}`} target="_blank" rel="noreferrer" style={{ ...btn, padding: '10px 14px', fontSize: 13.5, textDecoration: 'none' }}>Ver mi tienda ↗</a>}
         <button onClick={() => setPlantillas(true)} style={{ ...btn, padding: '10px 14px', fontSize: 13.5 }}><IcoTexto n="paleta" />Mis plantillas</button>
-        <button onClick={() => setBiblioteca(true)} style={{ ...btn, padding: '10px 14px', fontSize: 13.5 }}><IcoTexto n="biblioteca" />Biblioteca de landings</button>
         <button onClick={() => setCreando(true)} className="df-btn-primary" style={{ ...btnPri, padding: '10px 16px', fontSize: 14 }}>+ Agregar producto</button>
       </div>
 
@@ -166,7 +163,6 @@ function Lista({ df, onAbrir }: { df: DealFlowState; onAbrir: (id: string) => vo
         )}
       {creando && <CrearModal df={df} onCerrar={() => setCreando(false)} onCreada={(id) => { setCreando(false); onAbrir(id); }} />}
       {plantillas && <PlantillasModal landings={lista || []} onCerrar={() => { setPlantillas(false); void cargar(); }} />}
-      {biblioteca && <BibliotecaLandingsModal onCerrar={() => setBiblioteca(false)} onImportada={(id) => { setBiblioteca(false); onAbrir(id); }} />}
     </section>
   );
 }

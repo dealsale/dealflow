@@ -5,21 +5,19 @@ import { ConsumoIA } from '../../components/ConsumoIA';
 import type { DealFlowState } from '../../hooks/useDealFlowState';
 import { fmt } from '../../lib/format';
 import { Dropdown } from '../../components/Dropdown';
-import { BibliotecaLandingsAdmin } from '../../components/BibliotecaLandings';
 
-/** Panel del superadmin: todas las tiendas, la biblioteca de landings y el alta de asistentes. */
+/** Panel del superadmin: todas las tiendas y el alta de asistentes. */
 export function Superadmin({ df }: { df: DealFlowState }) {
-  const [tab, setTab] = useState<'tiendas' | 'biblioteca-landings' | 'onboarding'>('tiendas');
+  const [tab, setTab] = useState<'tiendas' | 'onboarding'>('tiendas');
   const TABS: { id: typeof tab; label: string }[] = [
     { id: 'tiendas', label: 'Todas las tiendas' },
-    { id: 'biblioteca-landings', label: 'Biblioteca de landings' },
     { id: 'onboarding', label: 'Onboarding de asistente' },
   ];
   return (
     <section data-screen-label="Todas las tiendas">
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', margin: 0 }}>Todas las tiendas</h1>
-        <p style={{ color: 'var(--df-text-muted)', fontSize: 14, margin: '4px 0 0' }}>Gestiona todas las tiendas, la biblioteca de landings y el alta de asistentes.</p>
+        <p style={{ color: 'var(--df-text-muted)', fontSize: 14, margin: '4px 0 0' }}>Gestiona todas las tiendas y el alta de asistentes.</p>
       </div>
       <div style={{ display: 'inline-flex', border: '1px solid var(--df-border)', borderRadius: 9, overflow: 'hidden', marginBottom: 18, flexWrap: 'wrap' }}>
         {TABS.map((t) => (
@@ -30,7 +28,6 @@ export function Superadmin({ df }: { df: DealFlowState }) {
         ))}
       </div>
       {tab === 'tiendas' && <Tiendas df={df} />}
-      {tab === 'biblioteca-landings' && <BibliotecaLandingsAdmin df={df} />}
       {tab === 'onboarding' && <OnboardingAsistente df={df} />}
     </section>
   );

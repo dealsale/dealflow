@@ -9,7 +9,6 @@ import {
   IconDealShop,
   IconMarketing,
   IconEstadisticas,
-  IconBiblioteca,
   IconLandings,
   IconIntegraciones,
   IconLeads,
@@ -166,7 +165,6 @@ export function Sidebar({ df }: { df: DealFlowState }) {
           {item('comentarios', <IconComentarios />, 'Comentarios')}
           {item('marketing', <IconMarketing />, 'Marketing IA')}
           {item('anuncios', <IconEstadisticas />, 'Anuncios')}
-          {item('biblioteca', <IconBiblioteca />, 'Biblioteca')}
           {item('dealshop', <IconDealShop />, 'DealShop')}
           {item('equipo', <IconEquipo />, 'Equipo')}
           {item('integraciones', <IconIntegraciones />, 'Integraciones')}
@@ -196,6 +194,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
             {adminItem('proveedores', <Icono nombre="aliado" tam={17} grosor={1.8} />, 'Proveedores')}
             {adminItem('estudio', <Icono nombre="estudio" tam={17} grosor={1.8} />, 'Estudio IA')}
             {df.isSuperadmin && adminItem('contabilidad', <IconVentas />, 'Contabilidad')}
+            {df.isSuperadmin && adminItem('guias', <Icono nombre="guia" tam={17} grosor={1.8} />, 'Guías generadas')}
             {adminItem('planes', <IconPlanes />, 'Planes')}
             {adminItem('cuentas', <IconCuentas />, 'Cuentas')}
             {adminItem('cupones', <Icono nombre="cupon" tam={17} grosor={1.8} />, 'Cupones')}

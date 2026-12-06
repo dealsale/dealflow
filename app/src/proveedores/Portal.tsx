@@ -196,6 +196,7 @@ function Login({ onEntrar }: { onEntrar: () => void }) {
 }
 
 const PERIODOS = [
+  { id: '1', label: 'Hoy' }, // desde hoy hasta hoy
   { id: '7', label: '7 días' },
   { id: '30', label: '30 días' },
   { id: '90', label: '90 días' },

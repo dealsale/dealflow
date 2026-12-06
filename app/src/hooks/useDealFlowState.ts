@@ -1170,13 +1170,16 @@ export function useDealFlowState() {
   const esAgente = apiMode && sessionUser?.role === 'vendedor' && sessionUser?.esDueno === false;
   // Restaurante: es otro programa, con su propio menú (Cocina, Mesas, Carta…) y sin lo de la tienda online.
   const esRestaurante = sessionUser?.tipoNegocio === 'restaurante';
-  const puedeVerSeccion = (sec: VendedorSection) => (esRestaurante ? SECCIONES_RESTAURANTE.includes(sec) : !SOLO_RESTAURANTE.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
+  // La Biblioteca de productos ya no está en el panel (dueño, 2026-12-06).
+  const puedeVerSeccion = (sec: VendedorSection) => sec !== 'biblioteca' && (esRestaurante ? SECCIONES_RESTAURANTE.includes(sec) : !SOLO_RESTAURANTE.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
   /** ¿El usuario puede hacer esto? (el dueño, todo). */
   const puede = (permiso: string) => !esAgente || (sessionUser?.permisos || permisosRef.current || ['chats', 'leads', 'pedidos', 'pedidos_editar', 'productos', 'productos_editar']).includes(permiso);
   const inicioAgente = (): VendedorSection => seccionesAgente()[0] || 'crm';
   // Restaurante y tienda son dos programas: una dirección del otro (ej. /leads en un restaurante) lleva al inicio.
   useEffect(() => {
-    if (!sessionUser || mode !== 'vendedor' || esAgente) return;
+    if (!sessionUser || mode !== 'vendedor') return;
+    if (section === 'biblioteca') { setSection(esAgente ? inicioAgente() : 'resumen'); return; } // enlaces viejos a /biblioteca
+    if (esAgente) return;
     if (esRestaurante ? !SECCIONES_RESTAURANTE.includes(section) : SOLO_RESTAURANTE.includes(section)) setSection('resumen');
   }, [sessionUser, mode, section, esRestaurante, esAgente]);
 
@@ -1194,8 +1197,8 @@ export function useDealFlowState() {
     if (r.mode === 'admin' && r.adminSection && esAdm) {
       // Soporte solo entra a Soporte en vivo y Trazabilidad.
       if (rol === 'soporte' && !SECCIONES_SOPORTE.includes(r.adminSection)) { setMode('admin'); setAdminSection('soporte'); return; }
-      if (r.adminSection === 'superadmin' || r.adminSection === 'plantillas' || r.adminSection === 'equipo' || r.adminSection === 'contabilidad' ? rol === 'superadmin' : true) { setMode('admin'); setAdminSection(r.adminSection); }
-      else if (r.adminSection === 'contabilidad') { setMode('admin'); setAdminSection('planes'); }
+      if (r.adminSection === 'superadmin' || r.adminSection === 'plantillas' || r.adminSection === 'equipo' || r.adminSection === 'contabilidad' || r.adminSection === 'guias' ? rol === 'superadmin' : true) { setMode('admin'); setAdminSection(r.adminSection); }
+      else if (r.adminSection === 'contabilidad' || r.adminSection === 'guias') { setMode('admin'); setAdminSection('planes'); }
     } else if (r.section && (!agente || seccionesAgente().includes(r.section))) {
       setMode('vendedor'); setSection(r.section);
     }
@@ -1224,7 +1227,7 @@ export function useDealFlowState() {
   function goAdmin(id: AdminSection) {
     if (sessionUser?.role === 'soporte' && !SECCIONES_SOPORTE.includes(id)) id = 'soporte';
     // Contabilidad: solo el superadmin.
-    if (id === 'contabilidad' && sessionUser?.role !== 'superadmin') id = 'planes';
+    if ((id === 'contabilidad' || id === 'guias') && sessionUser?.role !== 'superadmin') id = 'planes';
     setMode('admin');
     setAdminSection(id);
     setSelectedOrderId(null);

@@ -329,7 +329,7 @@ export type VendedorSection =
   | 'biblioteca'
   | 'integraciones';
 
-export type AdminSection = 'dealshop' | 'contabilidad' | 'planes' | 'cuentas' | 'cupones' | 'referidos' | 'claude' | 'superadmin' | 'tiendas' | 'plantillas' | 'trazabilidad' | 'proveedores' | 'soporte' | 'equipo' | 'estudio';
+export type AdminSection = 'dealshop' | 'contabilidad' | 'planes' | 'cuentas' | 'cupones' | 'referidos' | 'claude' | 'superadmin' | 'tiendas' | 'plantillas' | 'trazabilidad' | 'proveedores' | 'soporte' | 'equipo' | 'estudio' | 'guias';
 
 /** Etiquetas de conversación en el CRM. '' = sin etiqueta. */
 export const ETIQUETAS_CRM = ['Seguimiento', 'Venta', 'Garantía', 'Reclamo', 'Mayorista', 'Postventa'] as const;

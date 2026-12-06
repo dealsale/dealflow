@@ -8,7 +8,6 @@ import {
   IconCuentas,
   IconEquipo,
   IconDealShop,
-  IconBiblioteca,
   IconLandings,
   IconIntegraciones,
   IconLeads,
@@ -86,7 +85,6 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
                 ))}
                 {item('leads', <IconLeads />, 'Leads')}
                 {item('crm', <IconCRM />, 'Inbox', <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--df-brand-mid)', animation: 'dfpulse 1.8s infinite' }} />)}
-                {item('biblioteca', <IconBiblioteca />, 'Biblioteca')}
                 {item('dealshop', <IconDealShop />, 'DealShop')}
                 {item('equipo', <IconEquipo />, 'Equipo')}
                 {item('integraciones', <IconIntegraciones />, 'Integraciones')}
@@ -103,6 +101,7 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
                     {fila(aSection === 'superadmin', () => goA('superadmin'), <IconCuentas />, 'Todas las tiendas', undefined, urlDe({ mode: 'admin', adminSection: 'superadmin' }))}
                     {fila(aSection === 'plantillas', () => goA('plantillas'), <Icono nombre="plantillas" tam={17} grosor={1.8} />, 'Plantillas WA', undefined, urlDe({ mode: 'admin', adminSection: 'plantillas' }))}
                     {fila(aSection === 'contabilidad', () => goA('contabilidad'), <IconVentas />, 'Contabilidad', undefined, urlDe({ mode: 'admin', adminSection: 'contabilidad' }))}
+                    {fila(aSection === 'guias', () => goA('guias'), <Icono nombre="guia" tam={17} grosor={1.8} />, 'Guías generadas', undefined, urlDe({ mode: 'admin', adminSection: 'guias' }))}
                     {fila(aSection === 'referidos', () => goA('referidos'), <Icono nombre="regalo" tam={17} grosor={1.8} />, 'Referidos', undefined, urlDe({ mode: 'admin', adminSection: 'referidos' }))}
                     {fila(aSection === 'claude', () => goA('claude'), <Icono nombre="ia" tam={17} grosor={1.8} />, 'Claude y SKY', undefined, urlDe({ mode: 'admin', adminSection: 'claude' }))}
                     {fila(aSection === 'equipo', () => goA('equipo'), <Icono nombre="equipoDF" tam={17} grosor={1.8} />, 'Equipo DealFlow', undefined, urlDe({ mode: 'admin', adminSection: 'equipo' }))}

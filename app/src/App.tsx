@@ -54,7 +54,6 @@ import { Mesas } from './sections/restaurante/Mesas';
 import { EnLinea } from './sections/restaurante/EnLinea';
 import { ResumenRest } from './sections/restaurante/ResumenRest';
 import { AdsManager } from './sections/AdsManager';
-import { Biblioteca } from './sections/Biblioteca';
 import { Landings } from './sections/Landings';
 import { Resumen } from './sections/Resumen';
 import { Estadisticas } from './sections/Estadisticas';
@@ -66,6 +65,7 @@ import { Cupones } from './sections/admin/Cupones';
 import { Referidos } from './sections/admin/Referidos';
 import { ConectorClaude } from './components/ConectorClaude';
 import { Contabilidad } from './sections/admin/Contabilidad';
+import { Guias } from './sections/admin/Guias';
 import { Superadmin } from './sections/admin/Superadmin';
 import { TiendasProductos } from './sections/admin/TiendasProductos';
 import { MCRM } from './sections/mobile/MCRM';
@@ -401,9 +401,10 @@ function AdminContent({ df }: { df: DealFlowState }) {
       {df.adminSection === 'trazabilidad' && <Trazabilidad df={df} />}
       {df.isSoporte ? null : <>
       {df.adminSection === 'proveedores' && <Proveedores />}
-      {df.adminSection === 'dealshop' && <BodegaDFAdminPanel alCrear={df.entrarBiblioteca} />}
+      {df.adminSection === 'dealshop' && <BodegaDFAdminPanel />}
       {df.adminSection === 'estudio' && !df.isSoporte && <EstudioAdmin />}
       {df.adminSection === 'contabilidad' && df.isSuperadmin && <Contabilidad />}
+      {df.adminSection === 'guias' && df.isSuperadmin && <Guias />}
       {df.adminSection === 'planes' && <Planes df={df} />}
       {df.adminSection === 'cuentas' && <Cuentas df={df} />}
       {df.adminSection === 'tiendas' && <TiendasProductos df={df} />}
@@ -475,7 +476,6 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
           {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
           {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
-          {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
           {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
@@ -537,7 +537,6 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
         {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
         {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
-        {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
         {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}

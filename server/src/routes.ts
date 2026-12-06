@@ -5139,6 +5139,17 @@ api.get('/admin/contabilidad', requireAuth, requireSuperAdmin, async (req, res) 
   const tiendas = db.prepare('SELECT id, nombre FROM stores ORDER BY nombre').all();
   res.json({ ...C.listarMovimientos(filtrosConta(req.query)), categorias: C.CATEGORIAS, medios: C.MEDIOS, tiendas });
 });
+// Guías generadas de todas las tiendas, por ciudad y transportadora (para negociar convenios).
+api.get('/admin/guias', requireAuth, requireSuperAdmin, async (req, res) => {
+  const G = await import('./guiasAdmin.js');
+  res.json(G.panelGuias(G.leerFiltros(req.query as Record<string, unknown>)));
+});
+api.get('/admin/guias/exportar', requireAuth, requireSuperAdmin, async (req, res) => {
+  const G = await import('./guiasAdmin.js');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="guias-dealflow-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(G.csvGuias(G.leerFiltros(req.query as Record<string, unknown>)));
+});
 api.get('/admin/contabilidad/exportar', requireAuth, requireSuperAdmin, async (req, res) => {
   const C = await import('./contabilidad.js');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

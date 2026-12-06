@@ -1341,6 +1341,22 @@ export interface Contabilidad {
   porMes: { mes: string; ingresos: number; egresos: number }[];
   categorias: { ingreso: string[]; egreso: string[] }; medios: string[]; tiendas: { id: string; nombre: string }[];
 }
+// ── Superadmin: guías generadas por ciudad y transportadora (para negociar convenios) ──
+export interface ConteoGuias { guias: number; entregadas: number; devueltas: number; novedades: number; enCamino: number; efectividad: number | null; envioPromedio: number }
+export interface GuiaAdmin { id: string; numero: number; tienda: string; cliente: string; ciudad: string; departamento: string; transportadora: string; guia: string; estado: string; grupo: 'entregada' | 'devuelta' | 'novedad' | 'encamino'; envio: number; total: number; despacho: string; fecha: string }
+export interface PanelGuias {
+  desde: string; hasta: string;
+  resumen: ConteoGuias & { ciudades: number; transportadoras: number; recaudo: number };
+  transportadoras: (ConteoGuias & { clave: string; nombre: string })[];
+  ciudades: (ConteoGuias & { clave: string; nombre: string; departamento: string; porTransportadora: { clave: string; nombre: string; guias: number }[] })[];
+  departamentos: (ConteoGuias & { nombre: string })[];
+  porDia: { dia: string; n: number }[];
+  opciones: { transportadoras: { clave: string; nombre: string; n: number }[]; ciudades: { clave: string; nombre: string; n: number }[]; departamentos: { nombre: string; n: number }[]; tiendas: { id: string; nombre: string; n: number }[]; despachos: { nombre: string; n: number }[] };
+  totalLista: number;
+  guias: GuiaAdmin[];
+}
+export const apiGuiasAdmin = (q: Record<string, string>) => reqBase<PanelGuias>(`/api/admin/guias?${new URLSearchParams(q)}`, 'GET');
+export const urlGuiasCsv = (q: Record<string, string>) => `/api/admin/guias/exportar?${new URLSearchParams(q)}`;
 export const apiContabilidad = (q: Record<string, string>) => reqBase<Contabilidad>(`/api/admin/contabilidad?${new URLSearchParams(q)}`, 'GET');
 export const apiContaMovimiento = (id: string) => reqBase<{ movimiento: MovimientoConta }>(`/api/admin/contabilidad/movimiento/${id}`, 'GET');
 export const apiContaCrear = (b: Partial<MovimientoConta>) => req<{ id: string }>('/api/admin/contabilidad', 'POST', b);

@@ -17,7 +17,7 @@ const ICONOS: Record<string, () => ReactNode> = {
   asistente: () => <IconAsistente />, whatsapp: () => <IconWhatsApp />, logistica: () => <IconLogistica />, pedidos: () => <IconPedidos />,
   crm: () => <IconCRM />, comentarios: () => <IconComentarios />, leads: () => <IconLeads />, marketing: () => <IconMarketing />,
   anuncios: () => <IconEstadisticas />, biblioteca: () => <IconBiblioteca />, dealshop: () => <IconDealShop />, equipo: () => <IconEquipo />,
-  integraciones: () => <IconIntegraciones />, contabilidad: () => <IconVentas />, planes: () => <IconPlanes />, cuentas: () => <IconCuentas />,
+  integraciones: () => <IconIntegraciones />, contabilidad: () => <IconVentas />, guias: () => <Icono nombre="guia" tam={17} grosor={1.8} />, planes: () => <IconPlanes />, cuentas: () => <IconCuentas />,
   cupones: () => <Icono nombre="cupon" tam={17} grosor={1.8} />, superadmin: () => <Icono nombre="web" tam={17} grosor={1.8} />,
   plantillas: () => <Icono nombre="plantillas" tam={17} grosor={1.8} />, equipoDF: () => <Icono nombre="equipoDF" tam={17} grosor={1.8} />,
   soporte: () => <Icono nombre="soporte" tam={17} grosor={1.8} />, trazabilidad: () => <Icono nombre="ruta" tam={17} grosor={1.8} />,
@@ -41,7 +41,6 @@ const VENDOR_ITEMS: { id: VendedorSection; label: string }[] = [
   { id: 'leads', label: 'Leads' },
   { id: 'marketing', label: 'Marketing IA' },
   { id: 'anuncios', label: 'Anuncios' },
-  { id: 'biblioteca', label: 'Biblioteca' },
   { id: 'dealshop', label: 'DealShop' },
   { id: 'equipo', label: 'Equipo' },
   { id: 'integraciones', label: 'Integraciones' },
@@ -49,6 +48,7 @@ const VENDOR_ITEMS: { id: VendedorSection; label: string }[] = [
 
 const ADMIN_ITEMS: { id: AdminSection; label: string }[] = [
   { id: 'contabilidad', label: 'Contabilidad' },
+  { id: 'guias', label: 'Guías generadas' },
   { id: 'planes', label: 'Planes' },
   { id: 'cuentas', label: 'Cuentas' },
   { id: 'cupones', label: 'Cupones' },
@@ -155,7 +155,7 @@ export function MobileDrawer({ df }: { df: DealFlowState }) {
               {icono('estudio')}
               <span>Estudio IA</span>
             </div>}
-            {!df.isSoporte && ADMIN_ITEMS.filter((m) => m.id !== 'contabilidad' || df.isSuperadmin).map((m) => (
+            {!df.isSoporte && ADMIN_ITEMS.filter((m) => (m.id !== 'contabilidad' && m.id !== 'guias') || df.isSuperadmin).map((m) => (
               <div key={m.id} onClick={() => df.goAdmin(m.id)} style={itemStyle(df.adminSection === m.id)}>
                 {icono(m.id)}
                 <span>{m.label}</span>
