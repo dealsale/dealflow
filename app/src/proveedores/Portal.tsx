@@ -80,7 +80,7 @@ async function api<T>(ruta: string, opts?: { method?: string; body?: unknown }):
 }
 
 const CSS = `
-.pp { min-height: 100vh; background: var(--df-bg); color: var(--df-text); font-family: inherit; }
+.pp { height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; background: var(--df-bg); color: var(--df-text); font-family: inherit; }
 .pp *, .pp *::before, .pp *::after { box-sizing: border-box; }
 .pp-card { background: var(--df-surface); border: 1px solid var(--df-border); border-radius: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 10px 30px -22px rgba(15,23,42,.35); }
 .pp-btn { font-family: inherit; cursor: pointer; border-radius: 10px; font-weight: 700; font-size: 13.5px; padding: 9px 14px; border: 1px solid var(--df-border); background: var(--df-surface); color: var(--df-text-body); }
@@ -210,6 +210,8 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [etapa, setEtapa] = useState<Etapa | ''>('');
+  const [cuantos, setCuantos] = useState(300); // se muestran por tandas: «Ver más» carga las siguientes
+  useEffect(() => setCuantos(300), [q, etapa]);
   const [abierto, setAbierto] = useState<string | null>(null);
 
   const fechas = (): { desde: string; hasta: string } | null => {
@@ -333,7 +335,7 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
               </div>
               <div className="pp-fila pp-cab"><span>Pedido · tienda</span><span>Cliente</span><span>Productos</span><span>Envío</span><span style={{ textAlign: 'right' }}>Valor</span><span>Estado</span></div>
               {!filtrados.length && <div style={{ padding: 30, textAlign: 'center', color: 'var(--df-text-muted)', borderTop: '1px solid var(--df-border)', fontSize: 14 }}>{t.pedidos.length ? 'Ningún pedido coincide con la búsqueda.' : 'Todavía no hay pedidos con tu convenio en este periodo.'}</div>}
-              {filtrados.slice(0, 400).map((p) => (
+              {filtrados.slice(0, cuantos).map((p) => (
                 <button key={p.id} className="pp-fila" onClick={() => setAbierto(p.id)}>
                   <span>
                     <b style={{ fontSize: 14 }}>{p.codigo}</b>
@@ -352,7 +354,15 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
                   <span><Pill e={p.etapa} /></span>
                 </button>
               ))}
-              {filtrados.length > 400 && <div style={{ padding: 12, textAlign: 'center', fontSize: 12.5, color: 'var(--df-text-muted)', borderTop: '1px solid var(--df-border)' }}>Se muestran 400 de {filtrados.length}. Usa la búsqueda o descarga la lista completa.</div>}
+              {filtrados.length > cuantos && (
+                <div style={{ padding: 14, textAlign: 'center', borderTop: '1px solid var(--df-border)', display: 'grid', gap: 8, justifyItems: 'center' }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>Ves {cuantos} de {filtrados.length} pedidos.</span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button className="pp-btn" onClick={() => setCuantos((c) => c + 300)}>Ver 300 más</button>
+                    <button className="pp-btn" onClick={() => setCuantos(filtrados.length)}>Ver todos</button>
+                  </div>
+                </div>
+              )}
             </section>
           </>
         )}

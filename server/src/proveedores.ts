@@ -287,7 +287,7 @@ export function tableroProveedor(convenios: string[], desde: string, hasta: stri
     topProductos: contar((p) => p.items.map((i) => i.nombre), (p, i) => p.items[i].qty),
     topCiudades: contar((p) => [p.ciudad || 'Sin ciudad']),
     topTiendas: contar((p) => [p.tienda]),
-    pedidos: pedidos.slice(0, 3000),
+    pedidos: pedidos.slice(0, 10000), // el portal los muestra por tandas («Ver más»)
   };
 }
 
