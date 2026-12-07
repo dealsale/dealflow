@@ -702,6 +702,8 @@ export interface EffiListas {
   sucursales: EffiOpcion[]; bodegas: (EffiOpcion & { sucursal: string })[]; centrosCostos: EffiOpcion[];
   formasPago: (EffiOpcion & { contado: boolean })[]; mediosPago: EffiOpcion[]; cajas: EffiOpcion[]; cuentas: EffiOpcion[];
   transportadoras: EffiTransportadora[]; remitentes: EffiOpcion[]; ecommerce: (EffiOpcion & { plataforma: string })[];
+  /** Effi no entregó los remitentes (la lista puede estar incompleta). */
+  avisoRemitentes?: string;
 }
 export interface EffiGuiaCfg { activa: boolean; transportadora: string; servicio: string; formaPagoFlete: string; remitente: string; peso: number; volumen: number; alto: number; ancho: number; largo: number }
 export interface EffiApiEstado {

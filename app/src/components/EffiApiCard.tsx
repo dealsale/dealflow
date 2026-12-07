@@ -468,6 +468,9 @@ export function EffiApiCard({ df }: { df: DealFlowState }) {
                   </div>
                 )}
                 <div style={{ marginTop: 14, borderTop: '1px solid var(--df-border)', paddingTop: 12, maxWidth: 560 }}>
+                  {listas.avisoRemitentes
+                    ? <div style={{ fontSize: 12, color: 'var(--df-danger-dark)', fontWeight: 600, marginBottom: 8 }}>⚠️ {listas.avisoRemitentes}</div>
+                    : <div style={{ fontSize: 11.5, color: 'var(--df-text-muted)', marginBottom: 8 }}>Effi entregó {listas.remitentes.length} bodega{listas.remitentes.length === 1 ? '' : 's'} (remitentes vigentes). Si en Effi tienes más, revisa que no estén anuladas.</div>}
                   <Select label="Remitente por defecto" vacio="Ninguno (lo eliges en cada pedido)" value={listas.remitentes.some((r) => r.id === cfg.remitenteDefecto) ? cfg.remitenteDefecto! : ''} opciones={listas.remitentes}
                     onChange={(v) => { set({ remitenteDefecto: v }); setGuia({ remitente: v }); void apiEffiApiConfig({ remitenteDefecto: v }).then((r) => setMsg(r.error ? r.error : '✓ Remitente por defecto guardado.')); }} />
                   {cfg.remitenteDefecto && !listas.remitentes.some((r) => r.id === cfg.remitenteDefecto)

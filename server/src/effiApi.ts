@@ -209,10 +209,19 @@ export async function verificarEffi(apiKey: string): Promise<{ ok: true; sucursa
 type Fila = Record<string, unknown>;
 const txt = (v: unknown) => (v == null ? '' : String(v));
 
+/**
+ * Todos los remitentes (bodegas) vigentes de la cuenta. Effi los manda del más nuevo al más
+ * viejo: con el tope de antes (5 páginas = 500) las bodegas más antiguas de las cuentas grandes
+ * no aparecían para vincular. Ahora hasta 3.000.
+ */
+export function remitentesEffi(apiKey: string): Promise<Fila[] | { error: string }> {
+  return todo<Fila>(apiKey, '/api/remitente', {}, 30);
+}
+
 /** Todo lo que la tienda elige al configurar Effi (cada lista como {id, nombre, ...}). */
 export async function listasEffi(apiKey: string): Promise<Record<string, unknown> | { error: string }> {
   const nombres = ['sucursal', 'bodega', 'centro_costos', 'forma_pago', 'medio_pago', 'caja', 'cuenta', 'transportadora', 'remitente', 'ecommerce'] as const;
-  const res = await Promise.all(nombres.map((n) => todo<Fila>(apiKey, `/api/${n}`, {}, 5)));
+  const res = await Promise.all(nombres.map((n) => (n === 'remitente' ? remitentesEffi(apiKey) : todo<Fila>(apiKey, `/api/${n}`, {}, 5))));
   const err = res.find((r) => !Array.isArray(r)) as { error: string } | undefined;
   if (err && !Array.isArray(res[0])) return err; // si falla lo básico, no seguimos
   if (Array.isArray(res[7])) await completarServicios(apiKey, res[7] as Fila[]);
@@ -231,6 +240,8 @@ export async function listasEffi(apiKey: string): Promise<Record<string, unknown
       formasPago: subLista(f, CLAVES_FORMA_PAGO),
     })),
     remitentes: L(8).map(opcionRemitente),
+    // Si Effi no entregó los remitentes (p. ej. por límite de peticiones), se avisa en vez de mostrar la lista vacía o a medias.
+    ...(Array.isArray(res[8]) ? {} : { avisoRemitentes: `No se pudieron leer todas tus bodegas (remitentes) de Effi: ${(res[8] as { error: string }).error} Recarga en un minuto.` }),
     ecommerce: L(9).map((f) => ({ id: txt(f.id), nombre: txt(f.nombre), plataforma: txt(f.nombre_api) })),
   };
 }
@@ -342,7 +353,7 @@ async function completarServicios(apiKey: string, lista: Fila[]): Promise<void> 
 
 /** Solo lo que pide el formulario de guía (más liviano que todas las listas). */
 export async function opcionesGuiaEffi(apiKey: string): Promise<{ transportadoras: unknown[]; remitentes: unknown[] } | { error: string }> {
-  const [t, r] = await Promise.all([todo<Fila>(apiKey, '/api/transportadora', {}, 5), todo<Fila>(apiKey, '/api/remitente', {}, 5)]);
+  const [t, r] = await Promise.all([todo<Fila>(apiKey, '/api/transportadora', {}, 5), remitentesEffi(apiKey)]);
   if (!Array.isArray(t)) return t;
   await completarServicios(apiKey, t);
   return {
@@ -929,7 +940,7 @@ const camposLogueados = new Set<string>();
 async function remitentesVigentes(storeId: string, apiKey: string): Promise<Map<string, string> | null> {
   const c = cacheRemitentes.get(storeId);
   if (c && Date.now() - c.t < 10 * 60e3) return c.v;
-  const r = await todo<Fila>(apiKey, '/api/remitente', {}, 5);
+  const r = await remitentesEffi(apiKey);
   if (!Array.isArray(r)) return null;
   const v = new Map(rotularRemitentes(storeId, r.map(opcionRemitente)).map((x) => [x.id, x.nombre]));
   cacheRemitentes.set(storeId, { t: Date.now(), v });
@@ -2784,7 +2795,7 @@ const cacheRotulados = new Map<string, { t: number; v: ReturnType<typeof rotular
 export async function remitentesRotulados(storeId: string, apiKey: string, fresco = false): Promise<ReturnType<typeof rotularRemitentes> | { error: string }> {
   const c = cacheRotulados.get(storeId);
   if (!fresco && c && Date.now() - c.t < 5 * 60e3) return rotularRemitentes(storeId, c.v);
-  const r = await todo<Fila>(apiKey, '/api/remitente', {}, 5);
+  const r = await remitentesEffi(apiKey);
   if (!Array.isArray(r)) return r;
   const v = rotularRemitentes(storeId, r.map(opcionRemitente));
   cacheRotulados.set(storeId, { t: Date.now(), v });
