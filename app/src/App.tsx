@@ -54,6 +54,7 @@ import { Mesas } from './sections/restaurante/Mesas';
 import { EnLinea } from './sections/restaurante/EnLinea';
 import { ResumenRest } from './sections/restaurante/ResumenRest';
 import { AdsManager } from './sections/AdsManager';
+import { Biblioteca } from './sections/Biblioteca';
 import { Landings } from './sections/Landings';
 import { Resumen } from './sections/Resumen';
 import { Estadisticas } from './sections/Estadisticas';
@@ -476,6 +477,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
           {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
           {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
           {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
+          {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
           {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}
@@ -537,6 +539,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isVendedor && df.section === 'equipo' && <Equipo df={df} />}
         {df.isVendedor && df.section === 'dealshop' && <DealShop df={df} />}
         {df.isVendedor && df.section === 'billetera' && <Billetera df={df} />}
+        {df.isVendedor && df.section === 'biblioteca' && <Biblioteca df={df} />}
         {df.isVendedor && df.section === 'marketing' && <Marketing df={df} />}
           {df.isVendedor && df.section === 'anuncios' && <AdsManager />}
           {df.isVendedor && df.section === 'comentarios' && <Comentarios />}

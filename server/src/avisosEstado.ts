@@ -386,7 +386,7 @@ export function iniciarAvisosEstado(): void {
   if (process.env.NODE_ENV === 'production') {
     setTimeout(async () => {
       // También la guía con foto (guia_envio_imagen): sin ella, a quien no escribe hace 24 h le llega solo el texto.
-      for (const nombre of [PLANTILLA_ESTADO, PLANTILLA_OFICINA_SIMPLE, 'guia_envio_imagen', 'confirmacion_pedido_v2', 'guia_pedido_v2', 'guia_pedido_imagen_v2', 'novedad_pedido_v2']) {
+      for (const nombre of [PLANTILLA_ESTADO, PLANTILLA_OFICINA_SIMPLE, 'guia_envio_imagen', 'confirmacion_pedido_v2', 'confirmacion_pedido_v3', 'guia_pedido_v2', 'guia_pedido_imagen_v2', 'novedad_pedido_v2']) {
         const t = db.prepare('SELECT id FROM meta_templates WHERE nombre = ?').get(nombre) as { id: string } | undefined;
         if (!t) continue;
         const n = (db.prepare("SELECT COUNT(*) n FROM meta_template_pub WHERE template_id = ? AND estado != 'error'").get(t.id) as { n: number }).n;

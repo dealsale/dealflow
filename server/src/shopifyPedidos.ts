@@ -242,9 +242,9 @@ export async function enviarConfirmacion(storeId: string, orderId: string): Prom
   const permiso = puedeEscribirle(storeId, wa, leadId);
   if (!permiso.ok) { fallo(permiso.motivo || 'WhatsApp no permite escribirle a este número ahora.'); trazar(storeId, orderId, { etapa: 'pedido', nivel: 'warn', titulo: 'No se envió la confirmación por WhatsApp', detalle: permiso.motivo }); return { ok: false, detalle: permiso.motivo }; }
 
-  const { plantillaAprobada } = await import('./avisoGuia.js');
-  const completa = plantillaAprobada(storeId, PLANTILLA_CONFIRMACION_COMPLETA);
-  const pl = completa || plantillaAprobada(storeId, PLANTILLA_CONFIRMACION);
+  const { plantillaAprobada, marcarPlantillaPausada } = await import('./avisoGuia.js');
+  let completa = plantillaAprobada(storeId, PLANTILLA_CONFIRMACION_COMPLETA);
+  let pl = completa || plantillaAprobada(storeId, PLANTILLA_CONFIRMACION);
   const mid = uid();
   let r: { ok: boolean; error?: string; wamid?: string };
   let texto: string;
@@ -256,7 +256,18 @@ export async function enviarConfirmacion(storeId: string, orderId: string): Prom
     const params = completa
       ? [nombre, tienda, numDF, unaLinea(productos, 300), total, unaLinea(o.cliente, 80), celular || '—', unaLinea(o.direccion, 200), unaLinea(o.ciudad, 60), unaLinea(o.departamento, 60)]
       : [nombre, tienda, productos, total];
-    const rr = await sendWhatsappTemplate(storeId, wa, pl, params, wa);
+    let rr = await sendWhatsappTemplate(storeId, wa, pl, params, wa);
+    // Plantilla pausada o desactivada por Meta (132015 / 132016): se deja de usar y sale la siguiente versión aprobada.
+    for (let i = 0; i < 3 && !rr.ok && /13201[56]/.test(rr.error || ''); i++) {
+      marcarPlantillaPausada(storeId, pl.nombre);
+      registrarLog(storeId, 'warn', 'plantillas', `Meta pausó la plantilla «${pl.nombre}». DealFlow usa otra versión de la confirmación mientras tanto.`);
+      const otra = plantillaAprobada(storeId, PLANTILLA_CONFIRMACION_COMPLETA) || plantillaAprobada(storeId, PLANTILLA_CONFIRMACION);
+      if (!otra || otra.nombre === pl.nombre) break;
+      completa = plantillaAprobada(storeId, PLANTILLA_CONFIRMACION_COMPLETA);
+      pl = otra;
+      const ps = completa ? params.length === 10 ? params : [nombre, tienda, numDF, unaLinea(productos, 300), total, unaLinea(o.cliente, 80), celular || '—', unaLinea(o.direccion, 200), unaLinea(o.ciudad, 60), unaLinea(o.departamento, 60)] : [nombre, tienda, productos, total];
+      rr = await sendWhatsappTemplate(storeId, wa, pl, ps, wa);
+    }
     texto = rr.textoRender || `Confirmación del pedido DF-${txt(o.numero)}`;
     r = rr;
   } else {
@@ -383,6 +394,12 @@ export async function respuestaConfirmacion(storeId: string, leadId: string, tex
   const num = `DF-${txt(o.numero)}`;
 
   // Ni sí ni no claro: la IA decide si está aceptando el envío ("bueno, mándenlo el lunes").
+  if (noHizoPedido(t)) {
+    db.prepare("UPDATE leads SET no_contactar = 1, no_contactar_at = datetime('now') WHERE id = ?").run(leadId);
+    await cancelarPorCliente(storeId, o, leadId, texto, 'dijo que no hizo este pedido');
+    registrarLog(storeId, 'warn', 'pedido', `${num}: la persona dijo que NO hizo este pedido. Se canceló y DealFlow no le volverá a escribir por su cuenta.`, leadId);
+    return false;
+  }
   let veredicto: 'si' | 'no' | 'otro' = esSi(t) && !esNo(t) ? 'si' : esNo(t) ? 'no' : 'otro';
   if (veredicto === 'otro') {
     const items = (db.prepare('SELECT qty, nombre FROM order_items WHERE order_id = ?').all(txt(o.id)) as { qty: number; nombre: string }[]).map((i) => `${i.qty}× ${i.nombre}`).join(', ');
@@ -422,6 +439,10 @@ export async function respuestaConfirmacion(storeId: string, leadId: string, tex
   return false;
 }
 
+/** Botón «No hice este pedido» (o lo mismo escrito): no reconoce el pedido. */
+export function noHizoPedido(texto: string): boolean {
+  return /\b(no (hice|realice|pedi|ordene|compre)( yo)? (este|ese|ningun|nada)|yo no (hice|pedi|ordene|compre) (este|ese|ningun|nada))/.test(limpio(texto));
+}
 /** «No, está mal la dirección», «no, es otra talla»: quiere corregir, no cancelar. */
 export function quiereCorregir(texto: string): boolean {
   const l = limpio(texto);

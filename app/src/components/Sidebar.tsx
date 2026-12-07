@@ -7,6 +7,7 @@ import {
   IconCuentas,
   IconEquipo,
   IconDealShop,
+  IconBiblioteca,
   IconMarketing,
   IconEstadisticas,
   IconLandings,
@@ -165,6 +166,7 @@ export function Sidebar({ df }: { df: DealFlowState }) {
           {item('comentarios', <IconComentarios />, 'Comentarios')}
           {item('marketing', <IconMarketing />, 'Marketing IA')}
           {item('anuncios', <IconEstadisticas />, 'Anuncios')}
+          {item('biblioteca', <IconBiblioteca />, 'Biblioteca')}
           {item('dealshop', <IconDealShop />, 'DealShop')}
           {item('equipo', <IconEquipo />, 'Equipo')}
           {item('integraciones', <IconIntegraciones />, 'Integraciones')}

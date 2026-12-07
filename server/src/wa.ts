@@ -81,6 +81,14 @@ function registrarFallo(rowId: string, error: string): void {
     } catch { /* columna aún no creada */ }
     if (!m) return;
     registrarLog(m.store_id, 'error', 'envio', `No se entregó el mensaje: ${error}`, m.lead_id);
+    // Plantilla pausada o desactivada (132015 / 132016): deja de usarse ya; el reintento sale con otra versión.
+    if (/13201[56]/.test(error)) {
+      try {
+        const env = db.prepare('SELECT payload FROM plantillas_enviadas WHERE wamid = (SELECT wa_msg_id FROM messages WHERE id = ?) AND store_id = ?').get(rowId, m.store_id) as { payload: string } | undefined;
+        const nombre = env ? String((JSON.parse(env.payload) as PayloadPlantilla).plantilla?.nombre || '') : '';
+        if (nombre) void import('./avisoGuia.js').then((a) => { if (a.marcarPlantillaPausada(m.store_id, nombre)) registrarLog(m.store_id, 'warn', 'plantillas', `Meta pausó la plantilla «${nombre}». DealFlow usa otra versión mientras tanto.`); }).catch(() => {});
+      } catch { /* sin registro de la plantilla */ }
+    }
     // Freno por spam (131048): seguir enviando alarga el castigo. Se pausa todo lo que inicia la
     // tienda unas horas y se avisa (una vez por freno).
     if (/131048/.test(error)) {

@@ -30,19 +30,29 @@ const diez = (t: string) => { const d = String(t || '').replace(/\D/g, ''); retu
  * Versión nueva (texto simple) de cada plantilla de DealFlow. Tiene las MISMAS variables en el
  * mismo orden: si ya está aprobada en la tienda se usa; si no, sigue saliendo la de antes.
  */
-export const VERSION_NUEVA: Record<string, string> = {
-  confirmacion_pedido_completa: 'confirmacion_pedido_v2',
-  guia_envio_pedido: 'guia_pedido_v2',
-  guia_envio_imagen: 'guia_pedido_imagen_v2',
-  novedad_envio_pedido: 'novedad_pedido_v2',
+export const VERSION_NUEVA: Record<string, string[]> = {
+  // La más nueva primero: si Meta pausa una, sale la siguiente que siga aprobada.
+  confirmacion_pedido_completa: ['confirmacion_pedido_v3', 'confirmacion_pedido_v2'],
+  guia_envio_pedido: ['guia_pedido_v2'],
+  guia_envio_imagen: ['guia_pedido_imagen_v2'],
+  novedad_envio_pedido: ['novedad_pedido_v2'],
 };
+
+/**
+ * Meta pausó (o desactivó) esta plantilla en la tienda: deja de usarse ya, sin esperar la revisión
+ * de estados. Cuando Meta la reactive, la revisión de cada 30 min la vuelve a dejar «aprobada».
+ */
+export function marcarPlantillaPausada(storeId: string, nombre: string): number {
+  return db.prepare(`UPDATE meta_template_pub SET estado = 'pendiente', motivo = 'Meta la pausó por baja calidad.', updated_at = datetime('now')
+    WHERE store_id = ? AND estado = 'aprobada' AND template_id IN (SELECT id FROM meta_templates WHERE nombre = ?)`).run(storeId, nombre).changes;
+}
 
 /** Plantilla aprobada para la tienda (o null). */
 export function plantillaAprobada(storeId: string, nombre: string): { nombre: string; idioma: string; encabezado: string; cuerpo: string; auto?: { clave: string; maestra: string } } | null {
   // La tienda eligió su propia plantilla para esta automatización (y sigue aprobada como Utilidad).
   const propia = plantillaDeAutomatizacion(storeId, nombre);
   if (propia) return propia;
-  if (VERSION_NUEVA[nombre]) { const v2 = plantillaAprobadaDealflow(storeId, VERSION_NUEVA[nombre]); if (v2) return v2; }
+  for (const v of VERSION_NUEVA[nombre] || []) { const nueva = plantillaDealflowExacta(storeId, v); if (nueva) return nueva; }
   const t = db.prepare(
     `SELECT t.nombre, t.idioma, t.encabezado, t.cuerpo FROM meta_template_pub p JOIN meta_templates t ON t.id = p.template_id
       WHERE p.store_id = ? AND t.nombre = ? AND p.estado = 'aprobada'`,
@@ -52,8 +62,8 @@ export function plantillaAprobada(storeId: string, nombre: string): { nombre: st
 
 /** Solo la plantilla de DealFlow (sin la propia de la tienda); la versión nueva si ya está aprobada. */
 export function plantillaAprobadaDealflow(storeId: string, nombre: string): { nombre: string; idioma: string; encabezado: string; cuerpo: string } | null {
-  const v2 = VERSION_NUEVA[nombre] ? plantillaDealflowExacta(storeId, VERSION_NUEVA[nombre]) : null;
-  return v2 || plantillaDealflowExacta(storeId, nombre);
+  for (const v of VERSION_NUEVA[nombre] || []) { const nueva = plantillaDealflowExacta(storeId, v); if (nueva) return nueva; }
+  return plantillaDealflowExacta(storeId, nombre);
 }
 function plantillaDealflowExacta(storeId: string, nombre: string): { nombre: string; idioma: string; encabezado: string; cuerpo: string } | null {
   const t = db.prepare(

@@ -1170,16 +1170,13 @@ export function useDealFlowState() {
   const esAgente = apiMode && sessionUser?.role === 'vendedor' && sessionUser?.esDueno === false;
   // Restaurante: es otro programa, con su propio menú (Cocina, Mesas, Carta…) y sin lo de la tienda online.
   const esRestaurante = sessionUser?.tipoNegocio === 'restaurante';
-  // La Biblioteca de productos ya no está en el panel (dueño, 2026-12-06).
-  const puedeVerSeccion = (sec: VendedorSection) => sec !== 'biblioteca' && (esRestaurante ? SECCIONES_RESTAURANTE.includes(sec) : !SOLO_RESTAURANTE.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
+  const puedeVerSeccion = (sec: VendedorSection) => (esRestaurante ? SECCIONES_RESTAURANTE.includes(sec) : !SOLO_RESTAURANTE.includes(sec)) && (!esAgente || seccionesAgente().includes(sec));
   /** ¿El usuario puede hacer esto? (el dueño, todo). */
   const puede = (permiso: string) => !esAgente || (sessionUser?.permisos || permisosRef.current || ['chats', 'leads', 'pedidos', 'pedidos_editar', 'productos', 'productos_editar']).includes(permiso);
   const inicioAgente = (): VendedorSection => seccionesAgente()[0] || 'crm';
   // Restaurante y tienda son dos programas: una dirección del otro (ej. /leads en un restaurante) lleva al inicio.
   useEffect(() => {
-    if (!sessionUser || mode !== 'vendedor') return;
-    if (section === 'biblioteca') { setSection(esAgente ? inicioAgente() : 'resumen'); return; } // enlaces viejos a /biblioteca
-    if (esAgente) return;
+    if (!sessionUser || mode !== 'vendedor' || esAgente) return;
     if (esRestaurante ? !SECCIONES_RESTAURANTE.includes(section) : SOLO_RESTAURANTE.includes(section)) setSection('resumen');
   }, [sessionUser, mode, section, esRestaurante, esAgente]);
 

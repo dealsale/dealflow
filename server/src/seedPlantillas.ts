@@ -113,6 +113,16 @@ const PLANTILLAS: Semilla[] = [
     botones: [{ tipo: 'QUICK_REPLY', texto: 'Sí, está bien' }, { tipo: 'QUICK_REPLY', texto: 'Corregir datos' }],
   },
   {
+    // v3 de la confirmación (la v2 o la completa pueden quedar pausadas por Meta). Mismas 10
+    // variables y en el mismo orden. Dice por qué le escribimos (hizo un pedido en la tienda en
+    // línea) y trae «No hice este pedido» para que quien no lo reconoce no lo marque como spam.
+    nombre: 'confirmacion_pedido_v3', categoria: 'UTILITY', idioma: 'es',
+    cuerpo: 'Hola {{1}} 👋 Te escribimos de {{2}} porque hiciste un pedido en nuestra tienda en línea.\nTu número de pedido es {{3}} 🛍️\n\nLo que pediste: {{4}}\nVas a pagar: {{5}}\n\nA dónde lo enviamos:\n👤 Nombre: {{6}}\n📞 Celular: {{7}}\n🏠 Dirección: {{8}}\n🏙️ Ciudad: {{9}}\n📍 Departamento: {{10}}\n\nRevisa que todo esté bien y toca un botón. Si tú no hiciste este pedido, toca «No hice este pedido» y no te volvemos a escribir.',
+    pie: 'Mensaje sobre tu compra',
+    ejemplos: ['Camila', 'Luna Accesorios', 'DF-1049', '2× Jean mom fit (Talla 8 · Azul)', '$129.900 · pago contra entrega', 'Camila Torres', '3001234567', 'CRA 7 # 45 - 20 APTO 301', 'Medellín', 'Antioquia'],
+    botones: [{ tipo: 'QUICK_REPLY', texto: 'Sí, está bien' }, { tipo: 'QUICK_REPLY', texto: 'Corregir datos' }, { tipo: 'QUICK_REPLY', texto: 'No hice este pedido' }],
+  },
+  {
     nombre: 'guia_pedido_v2', categoria: 'UTILITY', idioma: 'es',
     cuerpo: 'Hola {{1}} 👋 Te escribimos de {{2}}.\nTu pedido {{3}} ya tiene guía de envío 🧾\n\n🚚 Transportadora: {{4}}\n🔢 Número de guía: {{5}}\nGuarda este número: con él puedes ver por dónde va tu pedido.\n\n¿Qué sigue? Primero la transportadora recoge el paquete en nuestra bodega y después lo lleva hasta tu ciudad. Te vamos contando cada paso por aquí.\n\nPor ahora no tienes que hacer nada. Si tienes una duda, respóndenos este mensaje.',
     pie: 'Mensaje sobre tu compra',

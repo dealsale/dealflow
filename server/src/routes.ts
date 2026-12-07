@@ -5786,6 +5786,39 @@ api.post('/superadmin/stores/:id/copiar-asistente', requireAuth, requireAdmin, (
   res.json({ ok: true });
 });
 
+// Biblioteca de productos: SOLO el superadmin manda productos y la administra (dueño, 2026-12-07).
+// Las tiendas la ven e importan desde su menú «Biblioteca». Los de DealShop se manejan en DealShop.
+api.get('/superadmin/biblioteca', requireAuth, requireSuperAdmin, async (_req, res) => {
+  const df = (await import('./bodegaDF.js')).infoBibliotecaDF();
+  res.json({ productos: (await import('./biblioteca.js')).listarBibliotecaAdmin().filter((p) => !df.has(p.id)) });
+});
+api.post('/superadmin/products/:id/biblioteca', requireAuth, requireSuperAdmin, async (req, res) => {
+  const p = db.prepare('SELECT nombre FROM products WHERE id = ?').get(req.params.id) as { nombre: string } | undefined;
+  if (!p) return res.status(404).json({ error: 'Producto no encontrado.' });
+  const gratis = req.body?.gratis !== false;
+  const r = (await import('./biblioteca.js')).agregarProductoABiblioteca(req.params.id, { gratis, precioImportacion: Number(req.body?.precioImportacion) || 0 });
+  if ('error' in r) return res.status(400).json(r);
+  registrarAccionEquipo(req.user!.email, `Mandó el producto «${p.nombre}» a la Biblioteca`);
+  res.json({ ok: true, id: r.id });
+});
+api.patch('/superadmin/biblioteca/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+  const b = req.body || {};
+  const r = (await import('./biblioteca.js')).actualizarLibraryProduct(req.params.id, {
+    ...(typeof b.activo === 'boolean' ? { activo: b.activo } : {}),
+    ...(typeof b.gratis === 'boolean' ? { gratis: b.gratis } : {}),
+    ...(b.precioImportacion != null ? { precioImportacion: Number(b.precioImportacion) || 0 } : {}),
+    ...(typeof b.nombre === 'string' ? { nombre: b.nombre.slice(0, 160) } : {}),
+  });
+  if (!r.ok) return res.status(404).json({ error: 'Ese producto ya no está en la biblioteca.' });
+  res.json({ ok: true });
+});
+api.delete('/superadmin/biblioteca/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+  if ((await import('./bodegaDF.js')).infoBibliotecaDF().has(req.params.id)) return res.status(400).json({ error: 'Ese producto es de DealShop: quítalo desde DealShop.' });
+  (await import('./biblioteca.js')).eliminarLibraryProduct(req.params.id);
+  registrarAccionEquipo(req.user!.email, 'Quitó un producto de la Biblioteca');
+  res.json({ ok: true });
+});
+
 // Entrar a la "Biblioteca de productos" para crear/editar con el editor completo:
 // impersonamos la tienda master interna (el admin vuelve con "Volver al panel").
 api.post('/superadmin/biblioteca/entrar', requireAuth, requireAdmin, (req, res) => {

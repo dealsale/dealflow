@@ -1093,6 +1093,11 @@ export const apiImportarBiblioteca = (id: string) => req<{ ok?: true; productId?
 export const apiCheckoutBiblioteca = (id: string) => req<{ url: string }>(`/api/biblioteca/${id}/checkout`, 'POST');
 
 export const apiSuperStoreProducts = (storeId: string) => req<DetalleTiendaAdmin>(`/api/superadmin/stores/${encodeURIComponent(storeId)}/products`, 'GET');
+export interface BibliotecaAdminItem { id: string; nombre: string; precio: number; gratis: boolean; precioImportacion: number; activo: boolean; portada: string | null; importos: number }
+export const apiSuperBiblioteca = () => req<{ productos: BibliotecaAdminItem[] }>('/api/superadmin/biblioteca', 'GET');
+export const apiSuperABiblioteca = (productId: string, gratis = true, precioImportacion = 0) => req<{ ok: true; id: string }>(`/api/superadmin/products/${encodeURIComponent(productId)}/biblioteca`, 'POST', { gratis, precioImportacion });
+export const apiSuperBibliotecaPatch = (id: string, patch: { activo?: boolean; gratis?: boolean; precioImportacion?: number; nombre?: string }) => req<{ ok: true }>(`/api/superadmin/biblioteca/${encodeURIComponent(id)}`, 'PATCH', patch);
+export const apiSuperBibliotecaQuitar = (id: string) => req<{ ok: true }>(`/api/superadmin/biblioteca/${encodeURIComponent(id)}`, 'DELETE');
 export const apiCopiarProducto = (productId: string, storeId: string) => req<{ ok: true; productId: string }>(`/api/superadmin/products/${encodeURIComponent(productId)}/copiar`, 'POST', { storeId });
 export const apiCopiarAsistente = (origen: string, destino: string) => req<{ ok: true }>(`/api/superadmin/stores/${encodeURIComponent(origen)}/copiar-asistente`, 'POST', { destino });
 
