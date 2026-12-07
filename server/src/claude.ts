@@ -78,10 +78,12 @@ export interface PeticionClaude {
   maxTokens: number;
   esfuerzo?: 'low' | 'medium' | 'high';
   timeoutMs?: number;
+  /** Con herramientas en la conversación, obliga a responder solo con texto (última vuelta). */
+  soloTexto?: boolean;
 }
 
 export type RespuestaClaude =
-  | { ok: true; texto: string; usos: { nombre: string; datos: Record<string, unknown> }[]; cortada: boolean }
+  | { ok: true; texto: string; usos: { id: string; nombre: string; datos: Record<string, unknown> }[]; cortada: boolean; bloques: Anthropic.Beta.BetaContentBlock[] }
   | { ok: false; error: string; estado: number };
 
 /**
@@ -100,7 +102,7 @@ export async function pedirClaude(p: PeticionClaude): Promise<RespuestaClaude> {
       max_tokens: p.maxTokens,
       ...(system.length ? { system } : {}),
       messages: p.mensajes,
-      ...(p.herramientas?.length ? { tools: p.herramientas } : {}),
+      ...(p.herramientas?.length ? { tools: p.herramientas, ...(p.soloTexto ? { tool_choice: { type: 'none' as const } } : {}) } : {}),
       output_config: { effort: p.esfuerzo || 'low' },
       ...(m.respaldo ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
     }, { timeout: p.timeoutMs || 60_000 });
@@ -114,8 +116,8 @@ export async function pedirClaude(p: PeticionClaude): Promise<RespuestaClaude> {
     // El contenido se lee por tipo, no por posición: la respuesta puede empezar con bloques de razonamiento.
     const texto = r.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
     const usos = r.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use')
-      .map((b) => ({ nombre: b.name, datos: (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown> }));
-    return { ok: true, texto, usos, cortada: r.stop_reason === 'max_tokens' };
+      .map((b) => ({ id: b.id, nombre: b.name, datos: (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown> }));
+    return { ok: true, texto, usos, cortada: r.stop_reason === 'max_tokens', bloques: r.content };
   } catch (e) {
     return { ok: false, ...explicarErrorClaude(e) };
   }

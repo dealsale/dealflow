@@ -371,14 +371,16 @@ export async function opcionesGuiaEffi(apiKey: string): Promise<{ transportadora
  * en bodegas distintas (principal, garantías, devoluciones, la del proveedor…): por eso se
  * muestran con su ciudad, dirección y código, para elegir el punto de origen correcto.
  */
-function opcionRemitente(f: Fila): { id: string; nombre: string; corto: string; ciudad: string; direccion: string; proveedor: string; contacto: string } {
+function opcionRemitente(f: Fila): { id: string; nombre: string; corto: string; ciudad: string; direccion: string; proveedor: string; contacto: string; nit: string } {
   const ciudad = txt(f.nombre_ciudad); const direccion = txt(f.direccion);
   const contacto = ['nombre_contacto', 'contacto', 'responsable', 'persona_contacto'].map((k) => valorTexto(f[k])).find(Boolean) || '';
   const corto = nombreDeFila(f);
   // El remitente puede ser la bodega de un proveedor: su nombre va aparte para no confundirlos.
   const proveedor = PROVEEDOR.map((k) => valorTexto(f[k])).find((x) => x && x.toLowerCase() !== corto.toLowerCase()) || '';
   const titulo = [corto || 'Sin nombre en Effi', proveedor && `proveedor ${proveedor}`].filter(Boolean).join(' — ');
-  return { id: txt(f.codigo), corto, ciudad, direccion, proveedor, contacto, nombre: [titulo, ciudad, direccion].filter(Boolean).join(' · ') + ` (#${txt(f.codigo)})` };
+  // En Effi la columna id del remitente es su número de identificación (NIT o cédula); el código es otro.
+  const nit = nitLimpio(f.id ?? f.numero_identificacion ?? f.identificacion ?? f.nit);
+  return { id: txt(f.codigo), corto, ciudad, direccion, proveedor, contacto, nit, nombre: [titulo, ciudad, direccion].filter(Boolean).join(' · ') + ` (#${txt(f.codigo)})` };
 }
 
 /**
@@ -446,6 +448,81 @@ export function remitentesPorConvenio(storeId: string): { convenio: string; remi
   return db.prepare('SELECT convenio, remitente, origen FROM effi_remitente_convenio WHERE store_id = ?').all(storeId) as { convenio: string; remitente: string; origen: string }[];
 }
 
+// ── Vínculo por NIT ──────────────────────────────────────────────────────────
+// Effi no dice de qué proveedor es cada remitente, pero cada remitente trae el número de
+// identificación con que se registró. Si es el NIT (o cédula) del proveedor de un convenio, esa
+// bodega es suya: coincidencia exacta, no se adivina. El NIT del proveedor se pone en su cuenta
+// del portal (sirve para todas las tiendas) o en Integraciones → Effi de la tienda (manda ese).
+db.exec(`CREATE TABLE IF NOT EXISTS effi_remitente_nit (
+  store_id TEXT NOT NULL, remitente TEXT NOT NULL, nit TEXT NOT NULL DEFAULT '',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (store_id, remitente)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS effi_convenio_nit (
+  store_id TEXT NOT NULL, convenio TEXT NOT NULL, nit TEXT NOT NULL,
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (store_id, convenio)
+)`);
+/** Solo los dígitos del NIT, sin el dígito de verificación si viene con guion (900123456-7 → 900123456). */
+export function nitLimpio(v: unknown): string {
+  const t = txt(v).trim().split('-')[0];
+  const d = t.replace(/\D/g, '');
+  return d.length >= 5 ? d : '';
+}
+/** Mismo NIT, aunque uno traiga pegado el dígito de verificación (9001234567 = 900123456). */
+export function mismoNit(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [c, l] = a.length < b.length ? [a, b] : [b, a];
+  return c.length >= 8 && l.length === c.length + 1 && l.startsWith(c);
+}
+/** NIT del proveedor de cada convenio: el de la tienda manda; si no, el de la cuenta del proveedor en el portal. */
+export function nitsConvenios(storeId: string): Map<string, { nit: string; origen: 'tienda' | 'proveedor' }> {
+  const m = new Map<string, { nit: string; origen: 'tienda' | 'proveedor' }>();
+  try {
+    for (const p of db.prepare("SELECT nit, convenios FROM proveedor_cuentas WHERE activo = 1 AND COALESCE(nit,'') != ''").all() as { nit: string; convenios: string }[]) {
+      for (const cv of pj<string[]>(p.convenios, [])) if (nitLimpio(p.nit)) m.set(String(cv), { nit: nitLimpio(p.nit), origen: 'proveedor' });
+    }
+  } catch { /* sin portal de proveedores o sin columna nit todavía */ }
+  for (const r of db.prepare('SELECT convenio, nit FROM effi_convenio_nit WHERE store_id = ?').all(storeId) as { convenio: string; nit: string }[]) {
+    if (nitLimpio(r.nit)) m.set(r.convenio, { nit: nitLimpio(r.nit), origen: 'tienda' });
+  }
+  return m;
+}
+/** La tienda escribe (o borra, con '') el NIT del proveedor de un convenio. */
+export function fijarNitConvenio(storeId: string, convenio: string, nit: string): { ok: true } | { error: string } {
+  const cv = convenioValido(convenio);
+  if (!cv) return { error: 'Convenio no válido.' };
+  const n = nitLimpio(nit);
+  if (txt(nit).trim() && !n) return { error: 'Escribe el NIT o la cédula solo con números (ej. 900123456).' };
+  if (!n) db.prepare('DELETE FROM effi_convenio_nit WHERE store_id = ? AND convenio = ?').run(storeId, cv);
+  else db.prepare(`INSERT INTO effi_convenio_nit (store_id, convenio, nit) VALUES (?,?,?)
+    ON CONFLICT(store_id, convenio) DO UPDATE SET nit = excluded.nit, actualizado = datetime('now')`).run(storeId, cv, n);
+  cacheRemitentes.delete(storeId); cacheRotulados.delete(storeId);
+  return { ok: true };
+}
+/** Guarda el NIT de cada remitente de la tienda (lo trae Effi cada vez que se leen). */
+function guardarNitsRemitentes(storeId: string, lista: { id: string; nit: string }[]) {
+  if (!storeId || !lista.length) return;
+  try {
+    db.transaction(() => {
+      db.prepare('DELETE FROM effi_remitente_nit WHERE store_id = ?').run(storeId);
+      const ins = db.prepare('INSERT OR REPLACE INTO effi_remitente_nit (store_id, remitente, nit) VALUES (?,?,?)');
+      for (const r of lista) if (r.id) ins.run(storeId, r.id, r.nit || '');
+    })();
+  } catch (e) { console.error('[effi] guardar NIT de remitentes:', e); }
+}
+/** convenio → remitentes de la tienda con el NIT de su proveedor. */
+export function remitentesPorNit(storeId: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const nits = nitsConvenios(storeId);
+  if (!nits.size) return out;
+  const rems = db.prepare("SELECT remitente, nit FROM effi_remitente_nit WHERE store_id = ? AND nit != ''").all(storeId) as { remitente: string; nit: string }[];
+  for (const [cv, { nit }] of nits) {
+    const l = rems.filter((r) => mismoNit(r.nit, nit)).map((r) => r.remitente);
+    if (l.length) out.set(cv, l);
+  }
+  return out;
+}
+
 // ── Bodega de cada proveedor ─────────────────────────────────────────────────
 // El remitente de la guía es la dirección a la que la transportadora DEVUELVE el paquete.
 // Si un pedido de Milú sale con el remitente de Henry, la devolución le llega a Henry. Por
@@ -490,6 +567,8 @@ export function bodegasDeProveedores(storeId: string): BodegasProveedores {
     if (cvs.length) for (const [cv, n] of cvs) sumar(a.remitente, cv, n);
     else { const l = dueno.get(a.remitente) || []; if (!l.some((x) => mismoNombre(x, a.proveedor))) l.push(a.proveedor); dueno.set(a.remitente, l); }
   }
+  // Bodegas registradas en Effi con el NIT del proveedor del convenio.
+  for (const [cv, rems] of remitentesPorNit(storeId)) for (const rem of rems) sumar(rem, cv, nombres.get(cv) || `convenio ${cv}`);
   for (const [cv, n] of nombres) if (!porConvenio.has(cv)) porConvenio.set(cv, { nombre: n, remitentes: new Set() });
   return { porConvenio, dueno };
 }
@@ -552,7 +631,8 @@ export async function remitenteSugerido(storeId: string, apiKey: string, o: { or
     const delConv = [...(p?.remitentes || [])].filter(ok);
     const fijada = db.prepare("SELECT remitente FROM effi_remitente_convenio WHERE store_id = ? AND convenio = ? AND origen = 'manual'").get(storeId, convenio) as { remitente: string } | undefined;
     if (fijada && ok(fijada.remitente)) return res(fijada.remitente, `la bodega de ${nombreProv}`);
-    if (delConv.length === 1) return res(delConv[0], `la bodega que marcaste como de ${nombreProv}`);
+    const porNit = new Set(remitentesPorNit(storeId).get(convenio) || []);
+    if (delConv.length === 1) return res(delConv[0], porNit.has(delConv[0]) ? `la bodega de ${nombreProv} (registrada en Effi con su NIT)` : `la bodega que marcaste como de ${nombreProv}`);
     // 3. Un solo proveedor y nada de mercancía propia: el remitente por defecto es su bodega.
     const otrosConv = [...prov.porConvenio.keys()].filter((k) => k !== convenio);
     const duenoRd = prov.dueno.get(rd) || [];
@@ -560,7 +640,7 @@ export async function remitenteSugerido(storeId: string, apiKey: string, o: { or
       return res(rd, `tu remitente por defecto (${nombreProv} es tu único proveedor)`);
     }
     // 4. No se sabe: no se adivina.
-    const porque = delConv.length > 1 ? `marcaste varias bodegas como de ${nombreProv}` : `todavía no sé cuál es la bodega de ${nombreProv}`;
+    const porque = delConv.length > 1 ? (delConv.every((r) => porNit.has(r)) ? `${nombreProv} tiene varias bodegas con su NIT` : `marcaste varias bodegas como de ${nombreProv}`) : `todavía no sé cuál es la bodega de ${nombreProv}`;
     return { remitente: '', nombre: '', convenio, proveedor: nombreProv, pendiente: true,
       motivo: `este pedido es de ${nombreProv} y ${porque}. No se usa tu remitente por defecto para que una devolución no llegue a otra bodega: elige la de ${nombreProv} (y marca "Recordar" para que sus próximos pedidos salgan solos) o fíjala en Integraciones → Effi` };
   }
@@ -907,6 +987,8 @@ export function rotularRemitentes(storeId: string, lista: OpcionRem[]): (OpcionR
   const provDe = new Map<string, Set<string>>();
   const agregar = (rem: string, cv: string) => { const n = nombresConv.get(cv); if (!n) return; if (!provDe.has(rem)) provDe.set(rem, new Set()); provDe.get(rem)!.add(n); };
   for (const r of db.prepare("SELECT convenio, remitente FROM effi_remitente_convenio WHERE store_id = ? AND origen = 'manual'").all(storeId) as { convenio: string; remitente: string }[]) agregar(r.remitente, r.convenio);
+  guardarNitsRemitentes(storeId, lista);
+  for (const [cv, rems] of remitentesPorNit(storeId)) for (const rem of rems) agregar(rem, cv);
   const datos = new Map((db.prepare('SELECT remitente, alias, proveedor FROM effi_remitente_alias WHERE store_id = ?').all(storeId) as { remitente: string; alias: string; proveedor: string }[]).map((r) => [r.remitente, r]));
   // Productos que salen de cada bodega (fijados o aprendidos de los envíos recogidos).
   const prodDe = new Map<string, { nombre: string; usos: number }[]>();

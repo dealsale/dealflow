@@ -6,7 +6,7 @@ import { IntegracionFila, LogoInteg } from './IntegracionFila';
 import type { DealFlowState } from '../hooks/useDealFlowState';
 import {
   apiEffiApiConectar, apiEffiAutoconfigurar, apiEffiApiConfig, apiEffiApiDesconectar, apiEffiApiEventos, apiEffiApiListas,
-  apiEffiApiSecreto, apiEffiConvenios, apiRemitentesConvenio, apiFijarRemitenteConvenio, apiDatosRemitente, apiNombrarConvenio,
+  apiEffiApiSecreto, apiEffiConvenios, apiRemitentesConvenio, apiFijarRemitenteConvenio, apiNitConvenio, apiDatosRemitente, apiNombrarConvenio,
   type EffiApiEstado, type EffiEvento, type EffiGuiaCfg, type EffiListas, type RemitentesConvenioResp,
 } from '../lib/api';
 import { servicioMasLiviano } from '../lib/servicioLiviano';
@@ -44,9 +44,12 @@ function RemitentesConvenio({ remitentes, alCambiar, version, alRenombrar }: { r
   const [datos, setDatos] = useState<RemitentesConvenioResp | null>(null);
   const [nombres, setNombres] = useState<Record<string, string>>({});
   const [verMalas, setVerMalas] = useState(false);
+  const [nits, setNits] = useState<Record<string, string>>({});
+  const [errNit, setErrNit] = useState<Record<string, string>>({});
   const cargar = () => void apiRemitentesConvenio().then((r) => {
     if (!r.data) return;
     setDatos(r.data);
+    setNits(Object.fromEntries(r.data.convenios.map((c) => [c.id, r.data!.nits?.[c.id]?.nit || ''])));
     setNombres(Object.fromEntries(r.data.convenios.map((c) => [c.id, /^Convenio /.test(c.nombre) ? '' : c.nombre])));
   });
   // Se recarga cada vez que cambian los convenios de arriba (agregar, quitar o renombrar).
@@ -64,11 +67,16 @@ function RemitentesConvenio({ remitentes, alCambiar, version, alRenombrar }: { r
     if (n === cv.nombre || (!n && /^Convenio /.test(cv.nombre))) return;
     void apiNombrarConvenio(cv.id, n).then(() => { alRenombrar(cv.id, n || `Convenio ${cv.id}`); cargar(); alCambiar(); });
   };
+  const guardarNit = (cv: string) => {
+    const n = (nits[cv] || '').trim();
+    if (n === (datos.nits?.[cv]?.nit || '')) return;
+    void apiNitConvenio(cv, n).then((r) => { setErrNit((x) => ({ ...x, [cv]: r.error || '' })); if (!r.error) { cargar(); alCambiar(); } });
+  };
   const faltan = convenios.filter((cv) => !(bodegas[cv.id]?.remitentes.length || asignados[cv.id]));
   return (
     <div style={{ marginTop: 14, borderTop: '1px solid var(--df-border)', paddingTop: 12 }}>
       <div style={{ fontWeight: 700, fontSize: 13 }}>Bodega de cada proveedor</div>
-      <p style={ayuda}>El remitente de la guía es a donde la transportadora <b>devuelve</b> el paquete. Por eso cada proveedor sale desde SU bodega: si un pedido de un proveedor sale con la bodega de otro, la devolución le llega al otro. Ponle nombre a cada convenio y fija su bodega.</p>
+      <p style={ayuda}>El remitente de la guía es a donde la transportadora <b>devuelve</b> el paquete. Por eso cada proveedor sale desde SU bodega: si un pedido de un proveedor sale con la bodega de otro, la devolución le llega al otro. Ponle nombre a cada convenio y fija su bodega, o escribe su <b>NIT</b>: las bodegas que en Effi estén registradas con ese NIT quedan vinculadas solas.</p>
       {faltan.length > 0 && (
         <div style={{ background: 'rgba(245, 158, 11, .12)', border: '1px solid var(--df-warning, #F59E0B)', borderRadius: 8, padding: '8px 10px', fontSize: 12.5, lineHeight: 1.45, marginBottom: 10 }}>
           <IcoTexto n="alerta" tam={13} />Falta la bodega de <b>{faltan.map((cv) => (/^Convenio /.test(cv.nombre) ? `convenio ${cv.id}` : cv.nombre)).join(', ')}</b>.{' '}
@@ -111,14 +119,26 @@ function RemitentesConvenio({ remitentes, alCambiar, version, alRenombrar }: { r
                   <label style={lbl}>Proveedor del convenio <b>{cv.id}</b></label>
                   <input value={nombres[cv.id] || ''} onChange={(e) => setNombres((x) => ({ ...x, [cv.id]: e.target.value }))} onBlur={() => guardarNombre(cv)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} placeholder="Nombre del proveedor (ej. Fares)" style={inp} />
                 </div>
-                <Select label="Su bodega (remitente)" value={fija && remitentes.some((r) => r.id === fija) ? fija : ''} vacio={marcadas.length ? 'La que marcaste con su nombre' : 'Sin fijar'}
+                <div>
+                  <label style={lbl}>NIT o cédula del proveedor</label>
+                  <input value={nits[cv.id] || ''} inputMode="numeric" onChange={(e) => setNits((x) => ({ ...x, [cv.id]: e.target.value }))} onBlur={() => guardarNit(cv.id)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} placeholder="Ej. 900123456" style={inp} />
+                </div>
+                <Select label="Su bodega (remitente)" value={fija && remitentes.some((r) => r.id === fija) ? fija : ''} vacio={marcadas.length ? 'La vinculada (por NIT o por su nombre)' : 'Sin fijar'}
                   onChange={(v) => fijar(cv.id, v)} opciones={remitentes} />
               </div>
               <div style={{ fontSize: 11.5, marginTop: 5, lineHeight: 1.45 }}>
                 {fija ? <span style={{ color: 'var(--df-brand-dark)', fontWeight: 600 }}>✓ Los pedidos de {nombreProv} salen desde esta bodega.</span>
-                  : marcadas.length === 1 ? <span style={{ color: 'var(--df-brand-dark)', fontWeight: 600 }}>✓ Salen desde {nombreRem(marcadas[0])} (la marcaste como de {nombreProv}).</span>
-                  : marcadas.length > 1 ? <span style={{ color: 'var(--df-warning, #B45309)', fontWeight: 600 }}><IcoTexto n="alerta" tam={13} />Marcaste varias bodegas como de {nombreProv}: fija cuál es.</span>
+                  : marcadas.length === 1 ? <span style={{ color: 'var(--df-brand-dark)', fontWeight: 600 }}>✓ Salen desde {nombreRem(marcadas[0])} ({datos.nits?.[cv.id]?.remitentes.includes(marcadas[0]) ? 'registrada en Effi con su NIT' : `la marcaste como de ${nombreProv}`}).</span>
+                  : marcadas.length > 1 ? <span style={{ color: 'var(--df-warning, #B45309)', fontWeight: 600 }}><IcoTexto n="alerta" tam={13} />{nombreProv} tiene varias bodegas vinculadas: fija desde cuál salen sus pedidos.</span>
                   : <span style={{ color: 'var(--df-warning, #B45309)', fontWeight: 600 }}><IcoTexto n="alerta" tam={13} />Sin bodega: elige la de {nombreProv}.</span>}
+                {errNit[cv.id] && <div style={{ marginTop: 4, color: 'var(--df-danger-dark)', fontWeight: 600 }}>{errNit[cv.id]}</div>}
+                {datos.nits?.[cv.id] && !errNit[cv.id] && (
+                  <div style={{ marginTop: 4, color: 'var(--df-text-muted)' }}>
+                    {datos.nits[cv.id].remitentes.length
+                      ? <>🔗 NIT {datos.nits[cv.id].nit}{datos.nits[cv.id].origen === 'proveedor' ? ' (de su cuenta de proveedor)' : ''}: {datos.nits[cv.id].remitentes.length === 1 ? 'vinculada' : 'vinculadas'} {datos.nits[cv.id].remitentes.map(nombreRem).join(' · ')}</>
+                      : <>NIT {datos.nits[cv.id].nit}{datos.nits[cv.id].origen === 'proveedor' ? ' (de su cuenta de proveedor)' : ''}: ninguna bodega de tu Effi está registrada con ese NIT. Fíjala a mano.</>}
+                  </div>
+                )}
                 {!fija && pistas.length > 0 && (
                   <div style={{ marginTop: 4, color: 'var(--df-text-muted)' }}>
                     Sus guías han salido desde:{' '}
@@ -144,7 +164,7 @@ function RemitentesConvenio({ remitentes, alCambiar, version, alRenombrar }: { r
 }
 
 /** Nombre de bodega y proveedor de cada remitente: Effi les pone a todos el nombre de la tienda y solo se distinguen por la dirección. */
-function NombresBodegas({ remitentes, alCambiar }: { remitentes: { id: string; nombre: string; alias?: string; ciudad?: string; direccion?: string; proveedores?: string[]; productos?: string[] }[]; alCambiar: () => void }) {
+function NombresBodegas({ remitentes, alCambiar }: { remitentes: { id: string; nombre: string; alias?: string; ciudad?: string; direccion?: string; proveedores?: string[]; productos?: string[]; nit?: string }[]; alCambiar: () => void }) {
   const sinNombre = remitentes.filter((r) => !r.alias && !r.proveedores?.length && !r.productos?.length).length;
   const [abierto, setAbierto] = useState(false);
   const [datos, setDatos] = useState<Record<string, { alias: string; proveedor: string }>>({});
@@ -167,7 +187,7 @@ function NombresBodegas({ remitentes, alCambiar }: { remitentes: { id: string; n
           <datalist id="df-proveedores-effi">{provs.map((p) => <option key={p} value={p} />)}</datalist>
           {remitentes.map((r) => (
             <div key={r.id} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 8, alignItems: 'center', border: '1px solid var(--df-border)', borderRadius: 8, padding: '7px 9px' }}>
-              <div style={{ fontSize: 12, minWidth: 0 }}><b>#{r.id}</b> · {[r.ciudad, r.direccion].filter(Boolean).join(' · ') || 'Sin dirección en Effi'}
+              <div style={{ fontSize: 12, minWidth: 0 }}><b>#{r.id}</b> · {[r.ciudad, r.direccion].filter(Boolean).join(' · ') || 'Sin dirección en Effi'}{r.nit ? <span style={{ color: 'var(--df-text-faint)' }}> · NIT {r.nit}</span> : null}
                 {!!r.productos?.length && <div style={{ fontSize: 11.5, color: 'var(--df-brand-dark)' }}><IcoTexto n="paquete" tam={12} />{r.productos.slice(0, 3).join(', ')}{r.productos.length > 3 ? ` y ${r.productos.length - 3} más` : ''}</div>}
               </div>
               <input value={datos[r.id]?.alias || ''} onChange={(e) => campo(r.id, 'alias', e.target.value)} onBlur={() => guardar(r)} placeholder="Bodega (ej. Bodega Medellín)" style={{ ...inp, padding: '7px 9px' }} />
@@ -483,7 +503,7 @@ export function EffiApiCard({ df }: { df: DealFlowState }) {
                     const lista = cfg.convenios || [];
                     set({ convenios: lista.some((c) => c.id === id) ? lista.map((c) => (c.id === id ? { ...c, nombre } : c)) : [...lista, { id, nombre }] });
                   }} />
-                <NombresBodegas alCambiar={recargarListas} remitentes={listas.remitentes as (typeof listas.remitentes[number] & { alias?: string; ciudad?: string; direccion?: string; proveedores?: string[]; productos?: string[] })[]} />
+                <NombresBodegas alCambiar={recargarListas} remitentes={listas.remitentes as (typeof listas.remitentes[number] & { alias?: string; ciudad?: string; direccion?: string; proveedores?: string[]; productos?: string[]; nit?: string })[]} />
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>

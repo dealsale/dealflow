@@ -34,6 +34,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS proveedor_cuentas (
 )`);
 // Logística propia (JSON {activa, ciudades}): el proveedor entrega él mismo en esas ciudades (logisticaPropia.ts).
 try { db.exec("ALTER TABLE proveedor_cuentas ADD COLUMN logistica TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
+// NIT o cédula del proveedor: las bodegas (remitentes de Effi) registradas con ese número quedan vinculadas solas a sus convenios en todas las tiendas.
+try { db.exec("ALTER TABLE proveedor_cuentas ADD COLUMN nit TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
+const nitProv = (v: unknown) => { const d = String(v ?? '').trim().split('-')[0].replace(/\D/g, ''); return d.length >= 5 ? d.slice(0, 15) : ''; };
 // La primera versión (cuentas por tienda) se pasa a cuentas globales y se retira.
 try {
   const viejas = db.prepare('SELECT * FROM proveedores ORDER BY creado').all() as Fila[];
@@ -66,7 +69,7 @@ if (!db.prepare("SELECT 1 FROM app_flags WHERE clave = 'orders_effi_convenio_v1'
 
 // ── Cuentas (las maneja el equipo de DealFlow) ───────────────────────────────
 
-export interface Proveedor { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica: CfgLogistica }
+export interface Proveedor { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica: CfgLogistica; nit: string }
 const limpiarConvenios = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)).filter(Boolean))].slice(0, 50) : []);
 const emailValido = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const aProveedor = (r: Fila): Proveedor => {
@@ -74,7 +77,7 @@ const aProveedor = (r: Fila): Proveedor => {
   const pedidos30 = convenios.length
     ? (db.prepare(`SELECT COUNT(*) n FROM orders WHERE effi_convenio IN (${convenios.map(() => '?').join(',')}) AND created_at > datetime('now','-30 days')`).get(...convenios) as { n: number }).n
     : 0;
-  return { id: txt(r.id), nombre: txt(r.nombre), email: txt(r.email), convenios, activo: Number(r.activo) === 1, creado: txt(r.creado), ultimoAcceso: txt(r.ultimo_acceso), pedidos30, logistica: cfgLogistica(r) };
+  return { id: txt(r.id), nombre: txt(r.nombre), email: txt(r.email), convenios, activo: Number(r.activo) === 1, creado: txt(r.creado), ultimoAcceso: txt(r.ultimo_acceso), pedidos30, logistica: cfgLogistica(r), nit: txt(r.nit) };
 };
 
 /** Convenios que DealFlow conoce en todas las tiendas (para sugerirlos al crear la cuenta). */
@@ -109,8 +112,9 @@ export function crearProveedor(b: Fila): { proveedor: Proveedor } | { error: str
   if (!emailValido(email)) return { error: 'Escribe un correo válido.' };
   if (password.length < 6) return { error: 'La contraseña debe tener al menos 6 caracteres.' };
   if (db.prepare('SELECT 1 FROM proveedor_cuentas WHERE email = ?').get(email)) return { error: 'Ya hay un proveedor con ese correo.' };
+  if (txt(b.nit) && !nitProv(b.nit)) return { error: 'Escribe el NIT o la cédula solo con números (ej. 900123456).' };
   const id = randomUUID();
-  db.prepare('INSERT INTO proveedor_cuentas (id, nombre, email, pass_hash, convenios, logistica) VALUES (?,?,?,?,?,?)').run(id, nombre, email, hashPassword(password), JSON.stringify(convenios), JSON.stringify(limpiarCfgLogistica(b.logistica)));
+  db.prepare('INSERT INTO proveedor_cuentas (id, nombre, email, pass_hash, convenios, logistica, nit) VALUES (?,?,?,?,?,?,?)').run(id, nombre, email, hashPassword(password), JSON.stringify(convenios), JSON.stringify(limpiarCfgLogistica(b.logistica)), nitProv(b.nit));
   return { proveedor: aProveedor(db.prepare('SELECT * FROM proveedor_cuentas WHERE id = ?').get(id) as Fila) };
 }
 
@@ -131,6 +135,7 @@ export function editarProveedor(id: string, b: Fila): { proveedor: Proveedor } |
   if ('convenios' in b) { const c = limpiarConvenios(b.convenios); sets.push('convenios = ?'); vals.push(JSON.stringify(c)); }
   if ('activo' in b) { sets.push('activo = ?'); vals.push(b.activo ? 1 : 0); }
   if ('logistica' in b) { sets.push('logistica = ?'); vals.push(JSON.stringify(limpiarCfgLogistica(b.logistica))); }
+  if ('nit' in b) { if (txt(b.nit) && !nitProv(b.nit)) return { error: 'Escribe el NIT o la cédula solo con números (ej. 900123456).' }; sets.push('nit = ?'); vals.push(nitProv(b.nit)); }
   if (sets.length) db.prepare(`UPDATE proveedor_cuentas SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
   return { proveedor: aProveedor(db.prepare('SELECT * FROM proveedor_cuentas WHERE id = ?').get(id) as Fila) };
 }

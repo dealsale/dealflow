@@ -755,8 +755,11 @@ export interface RemitentesConvenioResp {
   convenios: { id: string; nombre: string }[]; asignados: { convenio: string; remitente: string; origen: string }[];
   bodegas?: { convenio: string; nombre: string; remitentes: string[]; historial: { remitente: string; envios: number }[] }[];
   duenos?: Record<string, string[]>; equivocadas?: GuiaBodegaEquivocada[]; guiaAutomatica?: boolean;
+  /** NIT del proveedor de cada convenio (de la tienda o de su cuenta de proveedor) y las bodegas con ese NIT. */
+  nits?: Record<string, { nit: string; origen: 'tienda' | 'proveedor'; remitentes: string[] }>;
 }
 export const apiRemitentesConvenio = () => req<RemitentesConvenioResp>('/api/effi-api/remitentes-convenio', 'GET');
+export const apiNitConvenio = (convenio: string, nit: string) => req<{ ok: true }>('/api/effi-api/convenio-nit', 'PUT', { convenio, nit });
 export const apiFijarRemitenteConvenio = (convenio: string, remitente: string) => req<{ ok: true }>('/api/effi-api/remitentes-convenio', 'PUT', { convenio, remitente });
 export const apiEffiGuia = (rowId: string, d: DatosGuia) => req<{ ok: true; guia: string; transportadora: string; idTransaccion: string }>(`/api/orders/${rowId}/effi/guia`, 'POST', d);
 export const apiGuiaDocumento = (rowId: string, dataUrl: string) => req<{ ok: true; guiaUrl: string; guiaImg: string; convertida: boolean }>(`/api/orders/${rowId}/guia-documento`, 'POST', { dataUrl });
@@ -1277,11 +1280,11 @@ export const apiCambiarPrecioServicio = (clave: string, precio: number) => req<{
 
 // Portal de proveedores: cuentas que crea el equipo de DealFlow y sus convenios de Effi.
 export interface LogisticaPropia { activa: boolean; ciudades: string[] }
-export interface ProveedorAcceso { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica?: LogisticaPropia }
+export interface ProveedorAcceso { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica?: LogisticaPropia; nit?: string }
 export interface ConvenioConocido { id: string; nombre: string; tiendas: string[]; pedidos: number }
 export const apiProveedores = () => req<{ proveedores: ProveedorAcceso[]; convenios: ConvenioConocido[] }>('/api/admin/proveedores', 'GET');
-export const apiCrearProveedor = (b: { nombre: string; email: string; password: string; convenios: string[]; logistica?: LogisticaPropia }) => req<{ proveedor: ProveedorAcceso }>('/api/admin/proveedores', 'POST', b);
-export const apiEditarProveedor = (id: string, b: Partial<{ nombre: string; email: string; password: string; convenios: string[]; activo: boolean; logistica: LogisticaPropia }>) => req<{ proveedor: ProveedorAcceso }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'PUT', b);
+export const apiCrearProveedor = (b: { nombre: string; email: string; password: string; convenios: string[]; logistica?: LogisticaPropia; nit?: string }) => req<{ proveedor: ProveedorAcceso }>('/api/admin/proveedores', 'POST', b);
+export const apiEditarProveedor = (id: string, b: Partial<{ nombre: string; email: string; password: string; convenios: string[]; activo: boolean; logistica: LogisticaPropia; nit: string }>) => req<{ proveedor: ProveedorAcceso }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'PUT', b);
 export const apiBorrarProveedor = (id: string) => req<{ ok: true }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'DELETE');
 export const apiVerComoProveedor = (id: string) => reqBase<{ ok: true }>(`/api/admin/proveedores/${encodeURIComponent(id)}/ver`, 'POST');
 
@@ -1328,8 +1331,9 @@ export const apiSoporteChat = (mensaje: string, conversacion: string, seccion: s
 export interface CfgSoporteAdmin { activo: boolean; modo: 'deepseek' | 'dify' | 'webhook'; url: string; tokenPuesto: boolean; claveServidor: boolean; nombre: string; bienvenida: string; instrucciones: string; conectado: boolean; listo: boolean }
 export const apiAdminSoporte = () => req<CfgSoporteAdmin>('/api/admin/soporte-chat', 'GET');
 export const apiAdminGuardarSoporte = (b: Partial<{ activo: boolean; modo: string; url: string; token: string; nombre: string; bienvenida: string; instrucciones: string }>) => req<CfgSoporteAdmin>('/api/admin/soporte-chat', 'PUT', b);
-export const apiSkyClavePropia = () => req<{ activo: boolean }>('/api/integraciones-ia/sky', 'GET');
-export const apiGuardarSkyClavePropia = (activo: boolean) => req<{ activo: boolean }>('/api/integraciones-ia/sky', 'PUT', { activo });
+export const apiSkyClavePropia = () => req<{ activo: boolean; claude: boolean }>('/api/integraciones-ia/sky', 'GET');
+export const apiGuardarSkyClavePropia = (activo: boolean) => req<{ activo: boolean; claude: boolean }>('/api/integraciones-ia/sky', 'PUT', { activo });
+export const apiGuardarSkyClaude = (claude: boolean) => req<{ activo: boolean; claude: boolean }>('/api/integraciones-ia/sky', 'PUT', { claude });
 // ── Contabilidad (administración) ──
 export interface ArchivoConta { id: string; nombre: string; mime: string; tamano: number; created_at: string }
 export interface MovimientoConta {

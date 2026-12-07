@@ -1,4 +1,4 @@
-import { apiGuardarSkyClavePropia, apiSkyClavePropia, apiShopifyPedidosCfg, apiShopifyPedidosGuardar, apiShopifyTraerPedidos, type CfgPedidosShopify } from '../lib/api';
+import { apiGuardarSkyClaude, apiGuardarSkyClavePropia, apiSkyClavePropia, apiShopifyPedidosCfg, apiShopifyPedidosGuardar, apiShopifyTraerPedidos, type CfgPedidosShopify } from '../lib/api';
 import { ConectorClaude } from '../components/ConectorClaude';
 import { Icono, IcoTexto } from '../components/Icono';
 import { useEffect, useRef, useState } from 'react';
@@ -395,6 +395,35 @@ function SkyClavePropia() {
   );
 }
 
+/** Interruptor: SKY corre con el Claude de la tienda (encendido por defecto) y usa sus herramientas. */
+function SkyConClaude() {
+  const [activo, setActivo] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { void apiSkyClavePropia().then((r) => setActivo(r.data?.claude ?? true)); }, []);
+  if (activo === null) return null;
+  const cambiar = async (v: boolean) => {
+    setActivo(v); setMsg('');
+    const r = await apiGuardarSkyClaude(v);
+    if (r.data) setMsg(v ? '✓ SKY ahora trabaja con tu Claude.' : '✓ SKY vuelve a su IA normal (la paga DealFlow).');
+    else { setActivo(!v); setMsg(r.error || 'No se pudo guardar.'); }
+  };
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 4, padding: '11px 12px', borderRadius: 10, border: '1px solid var(--df-border)', background: 'var(--df-bg)' }}>
+      <img src="/sky.webp" alt="" width={34} height={34} style={{ flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: 'var(--df-text)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={activo} onChange={(e) => void cambiar(e.target.checked)} />
+          SKY trabaja con mi Claude
+        </label>
+        <div style={{ fontSize: 12, color: 'var(--df-text-muted)', marginTop: 3, lineHeight: 1.5 }}>
+          SKY, el asistente del panel, responde con tu Claude y puede consultar y hacer cambios en tu tienda (pedidos, chats, ventas, productos), con las mismas herramientas del conector de Claude. Lo que le pregunte tu equipo se cobra a tu cuenta de Claude.
+        </div>
+        {msg && <div style={{ fontSize: 12, marginTop: 5, fontWeight: 600, color: msg.startsWith('✓') ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)' }}>{msg}</div>}
+      </div>
+    </div>
+  );
+}
+
 export function Integraciones({ df }: { df: DealFlowState }) {
   const [abierta, setAbierta] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -534,6 +563,7 @@ export function Integraciones({ df }: { df: DealFlowState }) {
                           )}
                         </div>
                         {i.id === 'deepseek' && configurada && <SkyClavePropia />}
+                        {i.id === 'claude' && configurada && <SkyConClaude />}
                       </div>
                     ) : undefined}
                   </IntegracionFila>

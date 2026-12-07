@@ -2160,10 +2160,11 @@ const contextoSoporte = (req: ExRequest, seccion: string) => {
   return { userId: req.user!.id, nombre: req.user!.nombre, email: req.user!.email, rol: req.user!.role, storeId: req.user!.storeId || '', tienda: st?.nombre || '', plan: st?.plan || '', seccion: String(seccion || '').slice(0, 40), usuario: req.user! };
 };
 api.get('/soporte/config', requireAuth, async (req, res) => {
-  const { cfgSoporte, conectado } = await import('./soporteChat.js');
+  const { cfgSoporte, conectado, claudeSky } = await import('./soporteChat.js');
   const c = cfgSoporte();
   const sl = await import('./soporteLlamadas.js');
-  res.json({ listo: c.activo && conectado(c, req.user!.storeId || ''), nombre: c.nombre, bienvenida: c.bienvenida, llamadas: sl.estadoServicio() });
+  // Con el Claude de la tienda, SKY funciona aunque no esté encendido para todas.
+  res.json({ listo: (c.activo || !!claudeSky(req.user!.storeId || '')) && conectado(c, req.user!.storeId || ''), nombre: c.nombre, bienvenida: c.bienvenida, llamadas: sl.estadoServicio() });
 });
 // ── Rendimiento del servidor (qué lo está frenando) ──
 api.get('/admin/rendimiento', requireAuth, requireAdmin, async (_req, res) => {
@@ -2701,9 +2702,17 @@ api.get('/effi-api/remitentes-convenio', requireAuth, requireStore, requireOwner
     // Bodegas que cuentan para cada proveedor (fijada o remitente marcado con su nombre) y desde dónde han salido sus guías.
     bodegas: [...prov.porConvenio].map(([convenio, p]) => ({ convenio, nombre: p.nombre, remitentes: [...p.remitentes], historial: (hist.get(convenio) || []).slice(0, 4) })),
     duenos: Object.fromEntries(prov.dueno),
+    // NIT del proveedor de cada convenio y las bodegas de tu Effi registradas con ese NIT.
+    nits: Object.fromEntries([...ef.nitsConvenios(sid)].map(([cv, n]) => [cv, { ...n, remitentes: ef.remitentesPorNit(sid).get(cv) || [] }])),
     equivocadas: ef.guiasConBodegaEquivocada(sid),
     guiaAutomatica: !!ef.cfgEffi(sid)?.guia?.activa,
   });
+});
+api.put('/effi-api/convenio-nit', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const ef = await import('./effiApi.js');
+  const r = ef.fijarNitConvenio(req.user!.storeId!, String(req.body?.convenio || ''), String(req.body?.nit ?? ''));
+  if ('error' in r) return res.status(400).json(r);
+  res.json(r);
 });
 api.put('/effi-api/remitentes-convenio', requireAuth, requireStore, requireOwner, async (req, res) => {
   const ef = await import('./effiApi.js');
@@ -4232,6 +4241,12 @@ api.post('/messages/:id/reenviar', requireAuth, requireStore, async (req, res) =
   if (!m) return res.status(404).json({ error: 'Mensaje no encontrado.' });
   if (m.de === 'cliente') return res.status(400).json({ error: 'Solo se pueden reenviar los mensajes que envías tú.' });
   const destino = m.wa_id || m.tel;
+  // Meta frenó el número por spam (131048): reenviar a quien no ha escrito alarga el castigo.
+  // Solo se deja si el cliente escribió en las últimas 24 h (eso es responder, no iniciar).
+  const { frenoSpamHasta } = await import('./calidad.js');
+  if (frenoSpamHasta(sid) && !ventanaDeLead(sid, m.lead_id).abierta) {
+    return res.status(400).json({ error: 'Meta tiene frenado tu número por spam. No reenvíes ahora: cada intento alarga el castigo. DealFlow vuelve a enviar sola la confirmación cuando pase el freno (unas horas).' });
+  }
 
   let r: { ok: boolean; error?: string; wamid?: string };
   // Si el mensaje era una PLANTILLA, se reenvía como plantilla (funciona aunque pasaran 24 h).
@@ -5054,15 +5069,20 @@ api.delete('/integraciones/:tipo', requireAuth, requireStore, requireOwner, (req
   res.json({ ok: true });
 });
 
-// SKY (asistente de soporte) con la clave DeepSeek de la tienda: solo si la tienda lo activa.
+// SKY (asistente de soporte) con la IA de la tienda: la clave DeepSeek solo si la tienda lo activa;
+// su Claude, encendido por defecto (`claude`).
+const skyTienda = (sid: string) => {
+  const a = db.prepare('SELECT sky_clave_propia, sky_claude FROM assistants WHERE store_id = ?').get(sid) as { sky_clave_propia: number; sky_claude: number } | undefined;
+  return { activo: !!a?.sky_clave_propia, claude: a ? !!a.sky_claude : true };
+};
 api.get('/integraciones-ia/sky', requireAuth, requireStore, (req, res) => {
-  const a = db.prepare('SELECT sky_clave_propia FROM assistants WHERE store_id = ?').get(req.user!.storeId!) as { sky_clave_propia: number } | undefined;
-  res.json({ activo: !!a?.sky_clave_propia });
+  res.json(skyTienda(req.user!.storeId!));
 });
 api.put('/integraciones-ia/sky', requireAuth, requireStore, requireOwner, (req, res) => {
-  const activo = req.body?.activo ? 1 : 0;
-  db.prepare('INSERT INTO assistants (store_id, sky_clave_propia) VALUES (?,?) ON CONFLICT(store_id) DO UPDATE SET sky_clave_propia = excluded.sky_clave_propia').run(req.user!.storeId!, activo);
-  res.json({ activo: !!activo });
+  const sid = req.user!.storeId!;
+  if (req.body && 'activo' in req.body) db.prepare('INSERT INTO assistants (store_id, sky_clave_propia) VALUES (?,?) ON CONFLICT(store_id) DO UPDATE SET sky_clave_propia = excluded.sky_clave_propia').run(sid, req.body.activo ? 1 : 0);
+  if (req.body && 'claude' in req.body) db.prepare('INSERT INTO assistants (store_id, sky_claude) VALUES (?,?) ON CONFLICT(store_id) DO UPDATE SET sky_claude = excluded.sky_claude').run(sid, req.body.claude ? 1 : 0);
+  res.json(skyTienda(sid));
 });
 
 // Elegir el agente (proveedor de IA) predeterminado de la tienda.

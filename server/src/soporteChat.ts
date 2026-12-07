@@ -7,6 +7,10 @@
  *   - modo "dify": API de chat de Dify (POST {url}/chat-messages, response_mode blocking);
  *   - modo "webhook": cualquier endpoint propio que reciba el mensaje y devuelva la respuesta.
  * El navegador nunca ve la URL ni la clave: todo pasa por este servidor.
+ *
+ * Tiendas con Claude conectado en Integraciones: SKY corre con SU Claude (su clave y su modelo) y con
+ * las mismas herramientas del conector MCP, aunque SKY no esté encendido para todos. Lo paga la
+ * tienda; puede apagarlo en la tarjeta de Claude.
  */
 import { medirIA } from './consumoIA.js';
 import { db } from './db.js';
@@ -14,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { cifrarTexto, descifrarTexto } from './cifrado.js';
 import { contextoSky } from './skyBuscador.js';
 import type { AuthUser } from './auth.js';
+import { pedirClaude, modeloClaude, ordenarTurnos, type MensajeClaude, type HerramientaClaude } from './claude.js';
 
 db.exec("CREATE TABLE IF NOT EXISTS config_global (clave TEXT PRIMARY KEY, valor TEXT NOT NULL DEFAULT '')");
 // Historial de las conversaciones con DeepSeek (Dify guarda el suyo).
@@ -70,6 +75,18 @@ export function claveSkyTienda(storeId: string): string {
   try { return String((row ? JSON.parse(row.config) : {}).apiKey || '').trim(); } catch { return ''; }
 }
 
+/** Claude de la tienda para SKY: si lo conectó y no apagó «SKY con Claude». null si no aplica. */
+export function claudeSky(storeId: string): { key: string; modelo: string } | null {
+  if (!storeId) return null;
+  const a = db.prepare('SELECT sky_claude FROM assistants WHERE store_id = ?').get(storeId) as { sky_claude: number } | undefined;
+  if (a && !a.sky_claude) return null;
+  const row = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'claude'").get(storeId) as { config: string } | undefined;
+  let cfg: Record<string, string> = {};
+  try { cfg = row ? JSON.parse(row.config) : {}; } catch { cfg = {}; }
+  const key = String(cfg.apiKey || '').trim();
+  return key ? { key, modelo: modeloClaude(cfg.modelo).id } : null;
+}
+
 export function cfgSoporte(): CfgSoporte {
   const r = db.prepare("SELECT valor FROM config_global WHERE clave = 'soporte_chat'").get() as { valor: string } | undefined;
   let c: Partial<CfgSoporte> = {};
@@ -105,7 +122,7 @@ export function guardarCfgSoporte(b: Partial<CfgSoporte>): CfgSoporte {
 }
 
 /** Lo que ve la administración (la clave solo como "puesta / no puesta"). */
-export const conectado = (c: CfgSoporte, storeId = '') => (c.modo === 'deepseek' ? !!(claveSkyTienda(storeId) || claveDeepseek(c)) : !!c.url);
+export const conectado = (c: CfgSoporte, storeId = '') => !!claudeSky(storeId) || (c.modo === 'deepseek' ? !!(claveSkyTienda(storeId) || claveDeepseek(c)) : !!c.url);
 export const cfgSoportePublica = (c = cfgSoporte()) => ({ activo: c.activo, modo: c.modo, url: c.url, tokenPuesto: !!c.token, claveServidor: !!process.env.DEEPSEEK_API_KEY, nombre: c.nombre, bienvenida: c.bienvenida, instrucciones: c.instrucciones, conectado: conectado(c), listo: c.activo && conectado(c) });
 
 export interface ContextoSoporte { userId: string; nombre: string; email: string; rol: string; storeId: string; tienda: string; plan: string; seccion: string; usuario?: AuthUser }
@@ -140,9 +157,11 @@ export async function transcribirVozSky(storeId: string, dataUrl: string): Promi
 /** Envía el mensaje al agente y devuelve su respuesta (y el id de conversación para seguirla). */
 export async function preguntarSoporte(mensaje: string, conversacion: string, ctx: ContextoSoporte, prueba = false): Promise<{ respuesta: string; conversacion: string } | { error: string }> {
   const c = cfgSoporte();
-  if ((!c.activo && !prueba) || !conectado(c, ctx.storeId)) return { error: 'El asistente todavía no está disponible.' };
+  const claude = claudeSky(ctx.storeId);
+  if ((!c.activo && !prueba && !claude) || !conectado(c, ctx.storeId)) return { error: 'El asistente todavía no está disponible.' };
   const texto = String(mensaje || '').trim().slice(0, 4000);
   if (!texto) return { error: 'Escribe tu pregunta.' };
+  if (claude) return preguntarClaudeSky(c, texto, conversacion, ctx, claude);
   if (c.modo === 'deepseek') return preguntarDeepseek(c, texto, conversacion, ctx);
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (c.token) headers.Authorization = `Bearer ${c.token}`;
@@ -170,6 +189,13 @@ export async function preguntarSoporte(mensaje: string, conversacion: string, ct
   }
 }
 
+const REGLAS_HERRAMIENTAS = `\n\n# HERRAMIENTAS (IMPORTANTE: esto reemplaza cualquier regla de arriba que diga que no tienes acceso a la tienda)
+Ahora SÍ puedes consultar y hacer cambios en DealFlow con tus herramientas, con los permisos de esta persona. Úsalas cuando pregunten por SUS datos (pedidos, chats, ventas, productos, landings, bot) o pidan hacer algo; para dudas de «cómo se hace», responde con la base de conocimiento.
+- Los montos van en pesos y las horas en hora de Colombia. Resume los resultados en pocas líneas; no pegues JSON.
+- Si una herramienta devuelve «necesitaConfirmacion», explícale a la persona qué se va a hacer y pregúntale si sigue. Solo cuando diga que sí, vuelve a llamarla con confirmado=true. Nunca lo confirmes tú.
+- Si falla, di el error tal cual y qué hacer. No inventes datos, reseñas ni testimonios.
+- Cuida el número de WhatsApp: nunca mandes el mismo mensaje a muchos clientes por chat (para eso está remarketing); no le insistas a quien no responde; nada de acciones masivas sin que la persona lo pida claro. Si un tope de DealFlow frena algo, explícalo y no intentes saltarlo.`;
+
 /** SKY con DeepSeek: instrucciones + contexto del usuario + las últimas 20 vueltas de la conversación. */
 async function preguntarDeepseek(c: CfgSoporte, texto: string, conversacion: string, ctx: ContextoSoporte): Promise<{ respuesta: string; conversacion: string } | { error: string }> {
   const fila = conversacion ? db.prepare('SELECT mensajes FROM soporte_conversaciones WHERE id = ? AND user_id = ?').get(conversacion, ctx.userId) as { mensajes: string } | undefined : undefined;
@@ -184,12 +210,7 @@ async function preguntarDeepseek(c: CfgSoporte, texto: string, conversacion: str
   const { herramientasPara, esquemaDe, ejecutarHerramienta } = await import('./herramientasDF.js');
   const usuario = ctx.usuario;
   const tools = usuario && c.herramientas !== false ? herramientasPara(usuario, 'sky').map((h) => ({ type: 'function', function: { name: h.nombre, description: h.descripcion, parameters: esquemaDe(h, usuario) } })) : [];
-  const conHerramientas = tools.length ? `\n\n# HERRAMIENTAS (IMPORTANTE: esto reemplaza cualquier regla de arriba que diga que no tienes acceso a la tienda)
-Ahora SÍ puedes consultar y hacer cambios en DealFlow con tus herramientas, con los permisos de esta persona. Úsalas cuando pregunten por SUS datos (pedidos, chats, ventas, productos, landings, bot) o pidan hacer algo; para dudas de «cómo se hace», responde con la base de conocimiento.
-- Los montos van en pesos y las horas en hora de Colombia. Resume los resultados en pocas líneas; no pegues JSON.
-- Si una herramienta devuelve «necesitaConfirmacion», explícale a la persona qué se va a hacer y pregúntale si sigue. Solo cuando diga que sí, vuelve a llamarla con confirmado=true. Nunca lo confirmes tú.
-- Si falla, di el error tal cual y qué hacer. No inventes datos, reseñas ni testimonios.
-- Cuida el número de WhatsApp: nunca mandes el mismo mensaje a muchos clientes por chat (para eso está remarketing); no le insistas a quien no responde; nada de acciones masivas sin que la persona lo pida claro. Si un tope de DealFlow frena algo, explícalo y no intentes saltarlo.` : '';
+  const conHerramientas = tools.length ? REGLAS_HERRAMIENTAS : '';
   try {
     const mensajes: Record<string, unknown>[] = [{ role: 'system', content: `${c.instrucciones || INSTRUCCIONES_SKY}${conHerramientas}\n\n# BASE DE CONOCIMIENTO\n${conocimiento}\n\nTu nombre es ${c.nombre}.\n${quien}` }, ...previos, { role: 'user', content: texto }];
     let respuesta = '';
@@ -227,4 +248,53 @@ Ahora SÍ puedes consultar y hacer cambios en DealFlow con tus herramientas, con
   } catch {
     return { error: 'SKY tardó demasiado o no está disponible. Intenta de nuevo.' };
   }
+}
+
+/**
+ * SKY con el Claude de la tienda: mismas instrucciones, base de conocimiento e historial que con
+ * DeepSeek, y las herramientas del conector MCP (consulta y hace cambios con los permisos de quien pregunta).
+ * Lo fijo (instrucciones + reglas) va en caché; el conocimiento de esta pregunta va aparte.
+ */
+async function preguntarClaudeSky(c: CfgSoporte, texto: string, conversacion: string, ctx: ContextoSoporte, ia: { key: string; modelo: string }): Promise<{ respuesta: string; conversacion: string } | { error: string }> {
+  const fila = conversacion ? db.prepare('SELECT mensajes FROM soporte_conversaciones WHERE id = ? AND user_id = ?').get(conversacion, ctx.userId) as { mensajes: string } | undefined : undefined;
+  let previos: { role: 'user' | 'assistant'; content: string }[] = [];
+  try { previos = fila ? JSON.parse(fila.mensajes) : []; } catch { previos = []; }
+  const id = fila ? conversacion : randomUUID();
+  const quien = [`Usuario: ${ctx.nombre || 'sin nombre'} (${ctx.rol})`, ctx.tienda && `Tienda: ${ctx.tienda}${ctx.plan ? ` · plan ${ctx.plan}` : ''}`, ctx.seccion && `Está en la sección: ${ctx.seccion}`].filter(Boolean).join('\n');
+  const anterior = [...previos].reverse().find((m) => m.role === 'user')?.content || '';
+  const conocimiento = contextoSky(texto, anterior, ctx.seccion);
+  const { herramientasPara, esquemaDe, ejecutarHerramienta } = await import('./herramientasDF.js');
+  const usuario = ctx.usuario;
+  const tools: HerramientaClaude[] = usuario && c.herramientas !== false
+    ? herramientasPara(usuario, 'sky').map((h) => ({ name: h.nombre, description: h.descripcion, input_schema: esquemaDe(h, usuario) as HerramientaClaude['input_schema'] }))
+    : [];
+  const mensajes: MensajeClaude[] = ordenarTurnos([...previos, { role: 'user', content: texto }], texto);
+  let respuesta = '';
+  // Hasta 6 vueltas: Claude pide herramientas, se ejecutan y se le devuelven los resultados. La última es solo texto.
+  for (let vuelta = 0; vuelta < 6; vuelta++) {
+    const r = await pedirClaude({
+      storeId: ctx.storeId, tipo: 'sky', key: ia.key, modelo: ia.modelo,
+      sistemaEstable: `${c.instrucciones || INSTRUCCIONES_SKY}${tools.length ? REGLAS_HERRAMIENTAS : ''}\n\nTu nombre es ${c.nombre}.`,
+      sistemaVariable: `# BASE DE CONOCIMIENTO\n${conocimiento}\n\n${quien}`,
+      mensajes, herramientas: tools, maxTokens: 4000, esfuerzo: 'low', timeoutMs: 90_000, soloTexto: vuelta === 5,
+    });
+    if (!r.ok) {
+      console.warn('[soporte] Claude de la tienda respondió', r.estado, r.error.slice(0, 200));
+      return { error: `SKY (con tu Claude) no pudo responder: ${r.error}` };
+    }
+    if (!r.usos.length || !usuario) { respuesta = r.texto; break; }
+    mensajes.push({ role: 'assistant', content: r.bloques as unknown as Exclude<MensajeClaude['content'], string | undefined> });
+    const resultados = [];
+    for (const u of r.usos) {
+      const res = await ejecutarHerramienta(u.nombre, u.datos, { user: usuario, via: 'sky' });
+      const contenido = res.ok ? JSON.stringify(res.resultado) : `ERROR: ${res.error}`;
+      resultados.push({ type: 'tool_result' as const, tool_use_id: u.id, content: contenido.slice(0, 24_000), ...(res.ok ? {} : { is_error: true }) });
+    }
+    mensajes.push({ role: 'user', content: resultados });
+  }
+  if (!respuesta) return { error: 'SKY no devolvió respuesta.' };
+  const historial = [...previos, { role: 'user', content: texto }, { role: 'assistant', content: respuesta.slice(0, 8000) }].slice(-40);
+  db.prepare('INSERT INTO soporte_conversaciones (id, user_id, mensajes, actualizado) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET mensajes = excluded.mensajes, actualizado = excluded.actualizado')
+    .run(id, ctx.userId, JSON.stringify(historial), Date.now());
+  return { respuesta: respuesta.slice(0, 8000), conversacion: id };
 }
