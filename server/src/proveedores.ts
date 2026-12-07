@@ -16,6 +16,7 @@ import { db } from './db.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { conveniosConocidos } from './effiApi.js';
 import { estadoLogistico } from './estadosPedido.js';
+import { cfgLogistica, limpiarCfgLogistica, entregasDe, cambiarEntrega, type CfgLogistica } from './logisticaPropia.js';
 
 type Fila = Record<string, unknown>;
 const txt = (v: unknown) => (v == null ? '' : String(v).trim());
@@ -31,6 +32,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS proveedor_cuentas (
   creado TEXT NOT NULL DEFAULT (datetime('now')),
   ultimo_acceso TEXT NOT NULL DEFAULT ''
 )`);
+// Logística propia (JSON {activa, ciudades}): el proveedor entrega él mismo en esas ciudades (logisticaPropia.ts).
+try { db.exec("ALTER TABLE proveedor_cuentas ADD COLUMN logistica TEXT NOT NULL DEFAULT ''"); } catch { /* ya existe */ }
 // La primera versión (cuentas por tienda) se pasa a cuentas globales y se retira.
 try {
   const viejas = db.prepare('SELECT * FROM proveedores ORDER BY creado').all() as Fila[];
@@ -63,7 +66,7 @@ if (!db.prepare("SELECT 1 FROM app_flags WHERE clave = 'orders_effi_convenio_v1'
 
 // ── Cuentas (las maneja el equipo de DealFlow) ───────────────────────────────
 
-export interface Proveedor { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number }
+export interface Proveedor { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica: CfgLogistica }
 const limpiarConvenios = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)).filter(Boolean))].slice(0, 50) : []);
 const emailValido = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const aProveedor = (r: Fila): Proveedor => {
@@ -71,7 +74,7 @@ const aProveedor = (r: Fila): Proveedor => {
   const pedidos30 = convenios.length
     ? (db.prepare(`SELECT COUNT(*) n FROM orders WHERE effi_convenio IN (${convenios.map(() => '?').join(',')}) AND created_at > datetime('now','-30 days')`).get(...convenios) as { n: number }).n
     : 0;
-  return { id: txt(r.id), nombre: txt(r.nombre), email: txt(r.email), convenios, activo: Number(r.activo) === 1, creado: txt(r.creado), ultimoAcceso: txt(r.ultimo_acceso), pedidos30 };
+  return { id: txt(r.id), nombre: txt(r.nombre), email: txt(r.email), convenios, activo: Number(r.activo) === 1, creado: txt(r.creado), ultimoAcceso: txt(r.ultimo_acceso), pedidos30, logistica: cfgLogistica(r) };
 };
 
 /** Convenios que DealFlow conoce en todas las tiendas (para sugerirlos al crear la cuenta). */
@@ -107,7 +110,7 @@ export function crearProveedor(b: Fila): { proveedor: Proveedor } | { error: str
   if (password.length < 6) return { error: 'La contraseña debe tener al menos 6 caracteres.' };
   if (db.prepare('SELECT 1 FROM proveedor_cuentas WHERE email = ?').get(email)) return { error: 'Ya hay un proveedor con ese correo.' };
   const id = randomUUID();
-  db.prepare('INSERT INTO proveedor_cuentas (id, nombre, email, pass_hash, convenios) VALUES (?,?,?,?,?)').run(id, nombre, email, hashPassword(password), JSON.stringify(convenios));
+  db.prepare('INSERT INTO proveedor_cuentas (id, nombre, email, pass_hash, convenios, logistica) VALUES (?,?,?,?,?,?)').run(id, nombre, email, hashPassword(password), JSON.stringify(convenios), JSON.stringify(limpiarCfgLogistica(b.logistica)));
   return { proveedor: aProveedor(db.prepare('SELECT * FROM proveedor_cuentas WHERE id = ?').get(id) as Fila) };
 }
 
@@ -127,6 +130,7 @@ export function editarProveedor(id: string, b: Fila): { proveedor: Proveedor } |
   }
   if ('convenios' in b) { const c = limpiarConvenios(b.convenios); sets.push('convenios = ?'); vals.push(JSON.stringify(c)); }
   if ('activo' in b) { sets.push('activo = ?'); vals.push(b.activo ? 1 : 0); }
+  if ('logistica' in b) { sets.push('logistica = ?'); vals.push(JSON.stringify(limpiarCfgLogistica(b.logistica))); }
   if (sets.length) db.prepare(`UPDATE proveedor_cuentas SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
   return { proveedor: aProveedor(db.prepare('SELECT * FROM proveedor_cuentas WHERE id = ?').get(id) as Fila) };
 }
@@ -375,7 +379,7 @@ proveedorApi.use((req, res, next) => {
 proveedorApi.get('/yo', (_req, res) => {
   const c = res.locals.prov as Fila & { _adm?: boolean };
   const df = (db.prepare("SELECT COUNT(*) n FROM library_products WHERE df_activo = 1 AND df_proveedor = ?").get(txt(c.id)) as { n: number } | undefined)?.n || 0;
-  res.json({ nombre: txt(c.nombre), email: txt(c.email), convenios: pj<string[]>(txt(c.convenios), []), comoAdmin: !!c._adm, bodegaDF: df > 0 || !!db.prepare('SELECT 1 FROM orders WHERE df_proveedor = ? LIMIT 1').get(txt(c.id)) });
+  res.json({ nombre: txt(c.nombre), email: txt(c.email), convenios: pj<string[]>(txt(c.convenios), []), comoAdmin: !!c._adm, logistica: cfgLogistica(c), bodegaDF: df > 0 || !!db.prepare('SELECT 1 FROM orders WHERE df_proveedor = ? LIMIT 1').get(txt(c.id)) });
 });
 
 proveedorApi.get('/tablero', (req, res) => {
@@ -394,6 +398,38 @@ proveedorApi.get('/pedido/:id', (req, res) => {
   const p = pedidoProveedor(pj<string[]>(txt(c.convenios), []), String(req.params.id), txt(c.id));
   if (!p) return res.status(404).json({ error: 'Pedido no encontrado.' });
   res.json(p);
+});
+
+// ── Logística propia: entregas que el proveedor hace con sus mensajeros ─────
+proveedorApi.get('/entregas', (_req, res) => {
+  const c = res.locals.prov as Fila;
+  if (!cfgLogistica(c).activa) return res.json({ activa: false, entregas: [] });
+  res.json({ activa: true, ciudades: cfgLogistica(c).ciudades, entregas: entregasDe(txt(c.id)) });
+});
+proveedorApi.post('/entregas/:id/estado', (req, res) => {
+  const c = res.locals.prov as Fila & { _adm?: boolean };
+  if (c._adm) return res.status(403).json({ error: 'En la vista de administrador no se cambian estados.' });
+  const r = cambiarEntrega(txt(c.id), txt(c.nombre), String(req.params.id), String(req.body?.estado || ''), String(req.body?.motivo || ''));
+  if ('error' in r) return res.status(400).json(r);
+  res.json(r);
+});
+// Notificaciones al celular del proveedor (se guardan como las de una tienda, con id «prov:<id>»).
+proveedorApi.get('/push/clave', async (_req, res) => {
+  const p = await import('./push.js');
+  res.json({ disponible: p.pushDisponible(), clave: p.vapidPublicKey() });
+});
+proveedorApi.post('/push/suscribir', async (req, res) => {
+  const c = res.locals.prov as Fila & { _adm?: boolean };
+  if (c._adm) return res.status(403).json({ error: 'En la vista de administrador no se activan notificaciones.' });
+  const p = await import('./push.js');
+  res.json({ ok: p.guardarSuscripcion(`prov:${txt(c.id)}`, req.body?.sub, { pedidos: true, contactos: false }) });
+});
+proveedorApi.post('/push/quitar', async (req, res) => {
+  const p = await import('./push.js');
+  const endpoint = String(req.body?.endpoint || '');
+  // Solo borra una suscripción de ESTE proveedor.
+  if (endpoint && db.prepare('SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND store_id = ?').get(endpoint, `prov:${txt((res.locals.prov as Fila).id)}`)) p.eliminarSuscripcion(endpoint);
+  res.json({ ok: true });
 });
 
 // ── Bodega DealFlow: acciones del proveedor ──────────────────────────────────

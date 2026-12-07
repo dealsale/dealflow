@@ -1716,6 +1716,9 @@ export async function crearPedido(storeId: string, lead: { id: string; nombre: s
   // si no, sale cuando responda Sí. Si falla, el pedido queda para despacharlo a mano.
   if (confirmado) void (async () => {
     try {
+      // Logística propia (ej. Haney en Bogotá): el proveedor recibe el aviso ya mismo y no va a Effi.
+      const lp = await import('./logisticaPropia.js');
+      if (lp.entregaPropia(storeId, oid)) { await lp.revisarPedidosNuevos(); return; }
       const ef = await import('./effiApi.js');
       if (ef.effiApiListo(storeId) && ef.cfgEffi(storeId)?.autoDespacho) {
         const re = await ef.despacharEffi(storeId, oid, false, '', '', false, { auto: true });

@@ -513,6 +513,14 @@ async function despacharConfirmado(storeId: string, orderId: string): Promise<vo
       await avisarGuia(storeId, orderId).catch(() => null);
       return;
     }
+    // Logística propia (ej. Haney en Bogotá): no va a Effi; el proveedor recibe el aviso ya mismo.
+    const lp = await import('./logisticaPropia.js');
+    const propia = lp.entregaPropia(storeId, orderId);
+    if (propia) {
+      registrarLog(storeId, 'info', 'despacho', `DF-${o.numero} confirmado: lo entrega ${propia.nombre} con su propia logística (no va a Effi).`);
+      void lp.revisarPedidosNuevos().catch(() => 0);
+      return;
+    }
     const ef = await import('./effiApi.js');
     const prov = (db.prepare("SELECT GROUP_CONCAT(DISTINCT COALESCE(p.despacho_proveedor,'')) pv FROM order_items i LEFT JOIN products p ON p.id = i.product_id WHERE i.order_id = ?").get(orderId) as { pv: string | null }).pv || '';
     if (!prov.split(',').some((x) => x === 'dropi' || x === 'skydropx') && ef.effiApiListo(storeId)) {

@@ -1274,11 +1274,12 @@ export const apiPreciosServicios = () => req<{ precios: PrecioServicio[] }>('/ap
 export const apiCambiarPrecioServicio = (clave: string, precio: number) => req<{ precio: PrecioServicio }>(`/api/admin/precios/${encodeURIComponent(clave)}`, 'PUT', { precio });
 
 // Portal de proveedores: cuentas que crea el equipo de DealFlow y sus convenios de Effi.
-export interface ProveedorAcceso { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number }
+export interface LogisticaPropia { activa: boolean; ciudades: string[] }
+export interface ProveedorAcceso { id: string; nombre: string; email: string; convenios: string[]; activo: boolean; creado: string; ultimoAcceso: string; pedidos30: number; logistica?: LogisticaPropia }
 export interface ConvenioConocido { id: string; nombre: string; tiendas: string[]; pedidos: number }
 export const apiProveedores = () => req<{ proveedores: ProveedorAcceso[]; convenios: ConvenioConocido[] }>('/api/admin/proveedores', 'GET');
-export const apiCrearProveedor = (b: { nombre: string; email: string; password: string; convenios: string[] }) => req<{ proveedor: ProveedorAcceso }>('/api/admin/proveedores', 'POST', b);
-export const apiEditarProveedor = (id: string, b: Partial<{ nombre: string; email: string; password: string; convenios: string[]; activo: boolean }>) => req<{ proveedor: ProveedorAcceso }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'PUT', b);
+export const apiCrearProveedor = (b: { nombre: string; email: string; password: string; convenios: string[]; logistica?: LogisticaPropia }) => req<{ proveedor: ProveedorAcceso }>('/api/admin/proveedores', 'POST', b);
+export const apiEditarProveedor = (id: string, b: Partial<{ nombre: string; email: string; password: string; convenios: string[]; activo: boolean; logistica: LogisticaPropia }>) => req<{ proveedor: ProveedorAcceso }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'PUT', b);
 export const apiBorrarProveedor = (id: string) => req<{ ok: true }>(`/api/admin/proveedores/${encodeURIComponent(id)}`, 'DELETE');
 export const apiVerComoProveedor = (id: string) => reqBase<{ ok: true }>(`/api/admin/proveedores/${encodeURIComponent(id)}/ver`, 'POST');
 

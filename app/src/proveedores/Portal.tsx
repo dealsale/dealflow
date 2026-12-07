@@ -5,6 +5,7 @@ import logo from '../assets/logo.png';
 import { Donut, HBars, LineChart } from '../components/Charts';
 
 import { fmtCO } from '../lib/fechaCO';
+import { Entregas } from './Entregas';
 /*
  * Portal de proveedores (app.<dominio>/proveedores). El proveedor entra con la cuenta
  * que le creó DealFlow y ve los pedidos de todas las tiendas hechos con sus convenios de
@@ -13,7 +14,7 @@ import { fmtCO } from '../lib/fechaCO';
  */
 
 type Etapa = 'por_despachar' | 'por_recoger' | 'transito' | 'reparto' | 'oficina' | 'novedad' | 'entregado' | 'devuelto' | 'cancelado';
-interface Yo { nombre: string; email: string; convenios: string[]; comoAdmin?: boolean; bodegaDF?: boolean }
+interface Yo { nombre: string; email: string; convenios: string[]; comoAdmin?: boolean; bodegaDF?: boolean; logistica?: { activa: boolean; ciudades: string[] } }
 interface Pedido {
   id: string; codigo: string; numero: number; fecha: string; dia: string; tienda: string; cliente: string; tel: string; ciudad: string; departamento: string; direccion: string;
   estado: string; estadoTransportadora: string; etapa: Etapa; convenio: string; guia: string; guiaUrl: string; transportadora: string; remision: string;
@@ -128,6 +129,8 @@ export function PortalProveedores() {
     const oscuro = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
     document.documentElement.setAttribute('data-theme', oscuro ? 'dark' : 'light');
     document.title = 'Portal Proveedores · DealFlow';
+    // Se instala como su propia app (abre en /proveedores, no en el panel de las tiendas).
+    document.querySelector('link[rel="manifest"]')?.setAttribute('href', '/manifest-proveedores.webmanifest');
     void api<Yo>('/yo').then((r) => setYo(r.data || false));
   }, []);
   return (
@@ -205,6 +208,9 @@ const PERIODOS = [
 ];
 
 function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
+  // Con logística propia el portal abre en «Entregas»; «Estadísticas» es el tablero de siempre.
+  const conEntregas = !!yo.logistica?.activa;
+  const [vista, setVista] = useState<'entregas' | 'tablero'>(conEntregas ? 'entregas' : 'tablero');
   const [periodo, setPeriodo] = useState('30');
   const [rango, setRango] = useState<{ desde: string; hasta: string }>({ desde: '', hasta: '' });
   const [t, setT] = useState<Tablero | null>(null);
@@ -230,10 +236,11 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
     });
   };
   useEffect(() => {
+    if (vista !== 'tablero') return;
     cargar();
     const iv = setInterval(() => { if (!document.hidden) cargar(); }, 120_000);
     return () => clearInterval(iv);
-  }, [periodo, rango.desde, rango.hasta]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [periodo, rango.desde, rango.hasta, vista]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtrados = useMemo(() => {
     const nq = q.trim().toLowerCase();
@@ -268,6 +275,12 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
           </div>
           <button className="pp-btn" onClick={onSalir}>Salir</button>
         </div>
+        {conEntregas && (
+          <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 20px 10px', display: 'flex', gap: 6 }}>
+            <button className="pp-chip" aria-pressed={vista === 'entregas'} onClick={() => setVista('entregas')}>🛵 Entregas</button>
+            <button className="pp-chip" aria-pressed={vista === 'tablero'} onClick={() => setVista('tablero')}>📊 Estadísticas</button>
+          </div>
+        )}
       </header>
 
       {yo.comoAdmin && (
@@ -276,6 +289,7 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
         </div>
       )}
       <main style={{ maxWidth: 1280, margin: '0 auto', padding: '22px 20px 60px', display: 'grid', gap: 16 }}>
+        {vista === 'entregas' ? <Entregas api={api} comoAdmin={!!yo.comoAdmin} ciudades={yo.logistica?.ciudades || []} onSalir={onSalir} /> : <>
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 260px' }}>
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 4px' }}>Hola, {yo.nombre.split(' ')[0]} 👋</h1>
@@ -367,6 +381,7 @@ function Panel({ yo, onSalir }: { yo: Yo; onSalir: () => void }) {
             </section>
           </>
         )}
+        </>}
       </main>
       {abierto && <DetallePedido id={abierto} onCerrar={() => setAbierto(null)} />}
     </>

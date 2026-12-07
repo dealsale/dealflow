@@ -6,6 +6,7 @@ import { emparejarItem, emparejarArticulos, palabrasClave, separarItemsPedido, t
 import { nombreTransportadora } from './transportadoras.js';
 import { estadoLogistico, siguienteEstado } from './estadosPedido.js';
 import { productosPausados, vinculoPausado } from './vinculos.js';
+import { entregaPropia } from './logisticaPropia.js';
 
 /**
  * Integración DIRECTA con la API de Effi ERP (https://effi.com.co/api).
@@ -2133,6 +2134,13 @@ export function despacharEffi(storeId: string, orderId: string, reintento = fals
   const k = `${storeId}|${orderId}`;
   const enCurso = enviandoEffi.get(k);
   if (enCurso) { trazar(storeId, orderId, { etapa: 'despacho', nivel: 'warn', titulo: 'Ya se estaba enviando a Effi: no se manda dos veces' }); return enCurso; }
+  // Logística propia: el proveedor lo entrega con sus mensajeros (ej. Haney en Bogotá). Nunca sale por Effi.
+  const propia = entregaPropia(storeId, orderId);
+  if (propia) {
+    const e = `Este pedido lo entrega ${propia.nombre} con su propia logística en ${propia.ciudad || 'su ciudad'}: no se envía a Effi.`;
+    trazar(storeId, orderId, { etapa: 'despacho', nivel: 'info', titulo: 'No se envió a Effi: lo entrega el proveedor', detalle: e });
+    return Promise.resolve({ error: e });
+  }
   // Bodega DealFlow: sus pedidos salen con la cuenta de DealFlow, nunca solos por el Effi de la tienda.
   if (opts.auto) {
     try {

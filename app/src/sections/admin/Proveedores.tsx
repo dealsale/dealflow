@@ -24,7 +24,8 @@ const input: CSSProperties = { width: '100%', border: '1px solid var(--df-border
 const btn: CSSProperties = { border: '1px solid var(--df-border)', background: 'var(--df-surface)', color: 'var(--df-text-body)', borderRadius: 9, padding: '8px 12px', font: 'inherit', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' };
 const btnPri: CSSProperties = { ...btn, background: 'var(--df-brand)', borderColor: 'var(--df-brand)', color: '#fff' };
 
-interface Form { id?: string; nombre: string; email: string; password: string; convenios: string[] }
+const logisticaDe = (f: { logistica: boolean; ciudades: string }) => ({ activa: f.logistica, ciudades: f.ciudades.split(',').map((x) => x.trim()).filter(Boolean) });
+interface Form { id?: string; nombre: string; email: string; password: string; convenios: string[]; logistica: boolean; ciudades: string }
 
 function AccesosProveedores() {
   const [lista, setLista] = useState<ProveedorAcceso[] | null>(null);
@@ -57,8 +58,8 @@ function AccesosProveedores() {
     setError('');
     const conCodigo = codigo.trim() ? [...form.convenios, codigo.replace(/[^A-Za-z0-9_-]/g, '')] : form.convenios;
     const r = form.id
-      ? await apiEditarProveedor(form.id, { nombre: form.nombre, email: form.email, convenios: conCodigo, ...(form.password ? { password: form.password } : {}) })
-      : await apiCrearProveedor({ nombre: form.nombre, email: form.email, password: form.password, convenios: conCodigo });
+      ? await apiEditarProveedor(form.id, { nombre: form.nombre, email: form.email, convenios: conCodigo, logistica: logisticaDe(form), ...(form.password ? { password: form.password } : {}) })
+      : await apiCrearProveedor({ nombre: form.nombre, email: form.email, password: form.password, convenios: conCodigo, logistica: logisticaDe(form) });
     if (r.error) return setError(r.error);
     if (!form.id || form.password) setCreado({ nombre: form.nombre, email: form.email.trim().toLowerCase(), password: form.password });
     else notificar('✓ Proveedor actualizado.');
@@ -88,7 +89,7 @@ function AccesosProveedores() {
           </p>
         </div>
         <a href={URL_PORTAL} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: 'none', padding: '10px 14px' }}>Portal: {URL_PORTAL.replace(/^https?:\/\//, '')} ↗</a>
-        <button style={{ ...btnPri, padding: '10px 16px', fontSize: 13.5 }} onClick={() => { setCreado(null); setError(''); setCodigo(''); setForm({ nombre: '', email: '', password: claveAleatoria(), convenios: [] }); }}>＋ Nuevo proveedor</button>
+        <button style={{ ...btnPri, padding: '10px 16px', fontSize: 13.5 }} onClick={() => { setCreado(null); setError(''); setCodigo(''); setForm({ nombre: '', email: '', password: claveAleatoria(), convenios: [], logistica: false, ciudades: 'Bogotá' }); }}>＋ Nuevo proveedor</button>
       </div>
 
       {creado && (
@@ -150,6 +151,20 @@ function AccesosProveedores() {
               </div>
             )}
           </div>
+          <div style={{ display: 'grid', gap: 8, border: '1px solid var(--df-border)', borderRadius: 12, padding: 12, background: 'var(--df-surface-2)', maxWidth: 620 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="checkbox" checked={form.logistica} onChange={(e) => setForm({ ...form, logistica: e.target.checked })} style={{ marginTop: 3 }} />
+              <span><b style={{ fontSize: 13.5 }}>Logística propia: entrega él mismo con sus mensajeros</b><br />
+                <span style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>Los pedidos de sus convenios que van para estas ciudades <b>no se envían a Effi</b>: le llegan al celular, los ve en «Entregas» de su portal y él los marca en ruta, entregados o con novedad. La tienda y el cliente se enteran solos.</span></span>
+            </label>
+            {form.logistica && (
+              <div style={{ display: 'grid', gap: 4, maxWidth: 420 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)' }}>Ciudades donde entrega (separadas por coma)</span>
+                <input style={input} value={form.ciudades} onChange={(e) => setForm({ ...form, ciudades: e.target.value })} placeholder="Bogotá" />
+                {!form.convenios.length && <span style={{ fontSize: 12, color: 'var(--df-danger)' }}>Necesita al menos un convenio: así sabemos qué pedidos son de sus productos.</span>}
+              </div>
+            )}
+          </div>
           {error && <div style={{ color: 'var(--df-danger)', fontSize: 13 }}>{error}</div>}
           <div style={{ display: 'flex', gap: 8 }}>
             <button style={btnPri} onClick={() => void guardar()}>{form.id ? 'Guardar cambios' : 'Crear proveedor'}</button>
@@ -173,6 +188,7 @@ function AccesosProveedores() {
               <div style={{ fontWeight: 700, fontSize: 14.5 }}>{p.nombre} {!p.activo && <span style={{ fontSize: 11.5, color: 'var(--df-danger)', fontWeight: 700 }}>· desactivado</span>}</div>
               <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>{p.email} · {p.ultimoAcceso ? `último ingreso ${fechaCorta(p.ultimoAcceso)}` : 'aún no ha entrado'}</div>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
+                {p.logistica?.activa && <span style={{ fontSize: 11.5, fontWeight: 700, color: '#047857', background: 'color-mix(in srgb, #10B981 16%, transparent)', borderRadius: 999, padding: '2px 9px' }}>🛵 Entrega en {p.logistica.ciudades.join(', ')}</span>}
                 {!p.convenios.length && <span style={{ fontSize: 11.5, fontWeight: 700, color: '#A78BFA', background: 'color-mix(in srgb, #A78BFA 14%, transparent)', borderRadius: 999, padding: '2px 9px' }}>Sin Effi · Bodega DealFlow</span>}{p.convenios.map((c) => <span key={c} title={infoConv(c)?.tiendas.join(', ')} style={{ fontSize: 11.5, fontWeight: 700, fontFamily: 'ui-monospace, Menlo, monospace', background: 'var(--df-surface-2)', borderRadius: 999, padding: '2px 9px' }}>{c}</span>)}
               </div>
             </div>
@@ -182,7 +198,7 @@ function AccesosProveedores() {
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button style={btn} onClick={() => void verComo(p)} title="Abre su portal tal como lo ve el proveedor"><IcoTexto n="ver" />Ver portal</button>
-              <button style={btn} onClick={() => { setCreado(null); setError(''); setCodigo(''); setForm({ id: p.id, nombre: p.nombre, email: p.email, password: '', convenios: p.convenios }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</button>
+              <button style={btn} onClick={() => { setCreado(null); setError(''); setCodigo(''); setForm({ id: p.id, nombre: p.nombre, email: p.email, password: '', convenios: p.convenios, logistica: !!p.logistica?.activa, ciudades: p.logistica?.ciudades.join(', ') || 'Bogotá' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</button>
               <button style={btn} onClick={() => void apiEditarProveedor(p.id, { activo: !p.activo }).then((r) => (r.error ? notificar(r.error, 'error') : cargar()))}>{p.activo ? 'Desactivar' : 'Activar'}</button>
               <button style={{ ...btn, color: 'var(--df-danger)' }} onClick={() => void confirmar({ titulo: 'Borrar proveedor', mensaje: `${p.nombre} ya no podrá entrar al portal. Los pedidos no se tocan.`, aceptar: 'Borrar' }).then((ok) => { if (ok) void apiBorrarProveedor(p.id).then(cargar); })}>Borrar</button>
             </div>
