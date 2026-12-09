@@ -2380,6 +2380,30 @@ async function despacharEffiInterno(storeId: string, orderId: string, reintento 
       } else body.convenio_dropshipping = /^\d+$/.test(intentado) ? Number(intentado) : intentado;
     }
   }
+  // El convenio sigue sin servir (#2002) y nadie lo eligió a mano (ni en este pedido ni en el
+  // producto): salió solo (aprendido de una venta vieja, del artículo o el de por defecto). Pasa con
+  // tiendas que son su propia bodega y cuyos artículos Effi marca como de dropshipping (los ofrecen
+  // a distribuidores). Se prueba UNA vez como mercancía propia: Effi solo la acepta si hay stock en
+  // la bodega propia. Si sale, ese convenio se olvida para estos artículos y productos.
+  let notaPropia = '';
+  if (!r.ok && !convenioForzado && body.convenio_dropshipping && /convenio.*no es v[aá]lido|2002/i.test(mensajeError(r))
+    && !productos.some((pid) => convenioValido(convenioDeProducto(pid)))) {
+    const intentado = String(body.convenio_dropshipping);
+    const prop = await prepararRemision(storeId, orderId, reintento, 'despacho', 'propio');
+    if (!('error' in prop)) {
+      prop.body.cliente = body.cliente;
+      const r2 = await effi<Fila>(c.apiKey, 'POST', '/api/remision_v', { body: prop.body });
+      if (r2.ok) {
+        r = r2;
+        for (const k of Object.keys(body)) delete body[k];
+        Object.assign(body, prop.body);
+        db.prepare('DELETE FROM effi_convenio_articulo WHERE store_id = ? AND convenio = ?').run(storeId, intentado);
+        trazar(storeId, orderId, { etapa: 'despacho', nivel: 'warn', titulo: `Effi no reconoce el convenio «${intentado}»: salió como mercancía propia`, detalle: 'Nadie eligió ese convenio a mano y la bodega propia tenía stock.' });
+        avisos.push(`Effi no reconoce el convenio «${intentado}» en tu cuenta: se envió como mercancía propia, desde tu bodega. DealFlow ya no usará ese convenio con estos productos.`);
+        registrarLog(storeId, 'warn', 'despacho', `${numDF}: Effi no reconocía el convenio «${intentado}»; salió como mercancía propia (había stock en tu bodega). Si ese convenio ya no existe, quítalo también de Integraciones → Effi → Convenio dropshipping.`);
+      } else notaPropia = ` También se probó como mercancía propia (sin convenio) y Effi respondió: ${mensajeError(r2)}`;
+    }
+  }
   let doc = r.body.data;
   if (!r.ok && r.http === 409) {
     // Effi ya usó esta llave. Si el pedido ya tiene su remisión guardada, es un reintento.
@@ -2424,7 +2448,7 @@ async function despacharEffiInterno(storeId: string, orderId: string, reintento 
     const provSinStock = /existencias en la bodega del proveedor/i.test(mensajeError(r));
     const artProv = /proveedor\s+\S+\s*#(\d+)/i.exec(mensajeError(r))?.[1] || '';
     const bodProv = /bodega del proveedor\s*\(([^)]{1,60})\)/i.exec(mensajeError(r))?.[1] || '';
-    const e = `Effi no creó la remisión: ${mensajeError(r)}${provSinStock ? ` → DealFlow lo mandó bien con el convenio${body.convenio_dropshipping ? ` ${String(body.convenio_dropshipping)}` : ''}; quien dice que no hay stock es Effi, mirando el artículo${artProv ? ` #${artProv}` : ''} DEL PROVEEDOR. Lo más común: el proveedor tiene las unidades en OTRA bodega. Effi solo descuenta de la bodega que el proveedor usa para dropshipping${bodProv ? ` (aquí: ${bodProv})` : ''} y eso no se puede escoger desde DealFlow: el proveedor tiene que pasar las unidades a esa bodega o cambiar en su Effi la bodega del convenio. Si no es eso, revisa en Effi → Dropshipping que tu artículo esté vinculado a la referencia correcta del proveedor (misma talla y color). Cuando lo corrijan, vuelve a enviar el pedido.` : ''}${sinStock ? ' → Si estos productos los despacha un proveedor, asígnales su convenio en Integraciones → Effi → Artículos (o marca uno por defecto con ★) y vuelve a enviar.' : ''}${convMalo ? ` → Effi no reconoce el código de convenio «${String(body.convenio_dropshipping)}» en la cuenta conectada. Revisa en Effi → Dropshipping → Convenios que esté ACEPTADO y activo, y cópialo EXACTO${ambiguo ? ' (ojo: este código tiene letras que se confunden, como I mayúscula y l minúscula, o 0 y O)' : ''}.${queConoce}` : ''}`;
+    const e = `Effi no creó la remisión: ${mensajeError(r)}${provSinStock ? ` → DealFlow lo mandó bien con el convenio${body.convenio_dropshipping ? ` ${String(body.convenio_dropshipping)}` : ''}; quien dice que no hay stock es Effi, mirando el artículo${artProv ? ` #${artProv}` : ''} DEL PROVEEDOR. Lo más común: el proveedor tiene las unidades en OTRA bodega. Effi solo descuenta de la bodega que el proveedor usa para dropshipping${bodProv ? ` (aquí: ${bodProv})` : ''} y eso no se puede escoger desde DealFlow: el proveedor tiene que pasar las unidades a esa bodega o cambiar en su Effi la bodega del convenio. Si no es eso, revisa en Effi → Dropshipping que tu artículo esté vinculado a la referencia correcta del proveedor (misma talla y color). Cuando lo corrijan, vuelve a enviar el pedido.` : ''}${sinStock ? ' → Si estos productos los despacha un proveedor, asígnales su convenio en Integraciones → Effi → Artículos (o marca uno por defecto con ★) y vuelve a enviar.' : ''}${convMalo ? ` → Effi no reconoce el código de convenio «${String(body.convenio_dropshipping)}» en la cuenta conectada. Revisa en Effi → Dropshipping → Convenios que esté ACEPTADO y activo, y cópialo EXACTO${ambiguo ? ' (ojo: este código tiene letras que se confunden, como I mayúscula y l minúscula, o 0 y O)' : ''}.${queConoce}` : ''}${notaPropia}`;
     registrarLog(storeId, 'error', 'despacho', `${numDF}: ${e}`);
     return { error: e };
   }
