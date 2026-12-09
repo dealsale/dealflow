@@ -544,7 +544,12 @@ async function despacharConfirmado(storeId: string, orderId: string): Promise<vo
     }
     const ef = await import('./effiApi.js');
     const prov = (db.prepare("SELECT GROUP_CONCAT(DISTINCT COALESCE(p.despacho_proveedor,'')) pv FROM order_items i LEFT JOIN products p ON p.id = i.product_id WHERE i.order_id = ?").get(orderId) as { pv: string | null }).pv || '';
-    if (!prov.split(',').some((x) => x === 'dropi' || x === 'skydropx') && ef.effiApiListo(storeId)) {
+    // Un producto marcado «Dropi» o «Skydropx» solo frena el envío a Effi si esa cuenta está
+    // conectada en la tienda; si no, el pedido quedaba en «Nuevo» esperando algo que no existe.
+    const { credDropi } = await import('./dropiApi.js');
+    const { cfgSkydropx } = await import('./skydropxApi.js');
+    const otro = prov.split(',').some((x) => (x === 'dropi' && !!credDropi(storeId)) || (x === 'skydropx' && !!cfgSkydropx(storeId)));
+    if (!otro && ef.effiApiListo(storeId)) {
       const r = await ef.despacharEffi(storeId, orderId, false, '', '', false, { auto: true });
       if ('error' in r) registrarLog(storeId, 'warn', 'despacho', `DF-${o.numero} confirmado pero no se pudo enviar a Effi: ${r.error}. Despáchalo desde el pedido.`);
       return;

@@ -2380,13 +2380,16 @@ async function despacharEffiInterno(storeId: string, orderId: string, reintento 
       } else body.convenio_dropshipping = /^\d+$/.test(intentado) ? Number(intentado) : intentado;
     }
   }
-  // El convenio sigue sin servir (#2002) y nadie lo eligió a mano (ni en este pedido ni en el
-  // producto): salió solo (aprendido de una venta vieja, del artículo o el de por defecto). Pasa con
-  // tiendas que son su propia bodega y cuyos artículos Effi marca como de dropshipping (los ofrecen
-  // a distribuidores). Se prueba UNA vez como mercancía propia: Effi solo la acepta si hay stock en
-  // la bodega propia. Si sale, ese convenio se olvida para estos artículos y productos.
+  // El convenio no sirve y nadie lo eligió a mano (ni en este pedido ni en el producto): salió solo
+  // (aprendido de una venta vieja, del artículo o el de por defecto). Effi lo dice de dos formas:
+  // «El convenio Dropshipping no es válido» (#2002) o «los artículos no están vinculados a ningún
+  // artículo Dropshipping del proveedor del convenio». Pasa con tiendas que son su propia bodega y
+  // cuyos artículos Effi marca como de dropshipping (los ofrecen a distribuidores). Se prueba UNA vez
+  // como mercancía propia: Effi solo la acepta si hay stock en la bodega propia. Si sale, ese
+  // convenio se olvida para estos artículos y productos.
   let notaPropia = '';
-  if (!r.ok && !convenioForzado && body.convenio_dropshipping && /convenio.*no es v[aá]lido|2002/i.test(mensajeError(r))
+  const convenioNoSirve = (m: string) => /convenio.*no es v[aá]lido|2002/i.test(m) || (/vinculad/i.test(m) && /dropshipping/i.test(m) && !/existencias/i.test(m));
+  if (!r.ok && !convenioForzado && body.convenio_dropshipping && convenioNoSirve(mensajeError(r))
     && !productos.some((pid) => convenioValido(convenioDeProducto(pid)))) {
     const intentado = String(body.convenio_dropshipping);
     const prop = await prepararRemision(storeId, orderId, reintento, 'despacho', 'propio');
