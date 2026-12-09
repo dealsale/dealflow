@@ -848,6 +848,19 @@ api.post('/ext/importar/producto', async (req, res) => {
   if ('error' in r) return res.status(400).json(r);
   res.json({ ...r, tienda: t.nombre });
 });
+// Extensión 2.x: la lista de LucidSales para elegir (qué ya está en la tienda) y la importación por datos.
+api.get('/ext/importar/lucid', async (req, res) => {
+  const t = await tiendaExt(req);
+  if (!t) return res.status(401).json({ error: 'Código no válido. Genera uno en DealFlow → Integraciones → Importar productos.' });
+  res.json({ ...(await import('./extImportar.js')).importadosLucid(t.storeId), tienda: t.nombre });
+});
+api.post('/ext/importar/lucid', async (req, res) => {
+  const t = await tiendaExt(req);
+  if (!t) return res.status(401).json({ error: 'Código no válido. Genera uno en DealFlow → Integraciones → Importar productos.' });
+  const r = await (await import('./extImportar.js')).importarLucid(t.storeId, req.body?.producto || {});
+  if ('error' in r) return res.status(400).json(r);
+  res.json({ ...r, tienda: t.nombre });
+});
 
 // Anuncios de Meta con su producto vinculado (para vincular a mano desde Integraciones).
 api.get('/ads/anuncios', requireAuth, requireStore, async (req, res) => {

@@ -311,7 +311,7 @@ function ImportarLucidCard() {
     <IntegracionFila
       logo={<LogoInteg fondo="linear-gradient(135deg,#7C3AED,#2563EB)">⇪</LogoInteg>}
       nombre="Importar productos (LucidSales)"
-      desc="Extensión para Chrome, Chromium y Firefox: trae un producto de Lucid Bot con fotos, videos, combos, variantes y mensaje inicial a tu tienda."
+      desc="Extensión para Chrome, Chromium y Firefox: lee todos tus productos de Lucid Bot, eliges cuáles y llegan con fotos, videos, combos, variantes, reglas y mensaje inicial."
       estado="off"
       estadoTexto="Extensión"
       boton="Ver cómo"
@@ -321,14 +321,14 @@ function ImportarLucidCard() {
     >
       <ExtensionDescarga
         titulo="Extensión DealFlow · Importar productos"
-        desc={<>Un botón <b>Importar a DealFlow</b> dentro de la edición de cada producto en <code>panel.lucidsales.co</code>.</>}
+        desc={<>Un botón <b>Importar a DealFlow</b> en <code>panel.lucidsales.co</code> que te muestra todos tus productos para elegir cuáles traer.</>}
         zip="/descargas/dealflow-importar-productos.zip"
         pasos={[
-          <>Descarga el archivo y <b>descomprímelo</b> (te queda la carpeta <code>dealflow-importar-productos</code>).</>,
+          <>Descarga el archivo y <b>descomprímelo</b> (si ya tenías una versión anterior, bórrala de <code>chrome://extensions</code> primero) (te queda la carpeta <code>dealflow-importar-productos</code>).</>,
           <><b>Chrome / Chromium / Edge / Brave:</b> abre <code>chrome://extensions</code>, enciende <b>Modo de desarrollador</b> y dale <b>Cargar descomprimida</b> → elige esa carpeta.</>,
           <><b>Firefox:</b> abre <code>about:debugging#/runtime/this-firefox</code> → <b>Cargar complemento temporal…</b> → elige el archivo <code>manifest.json</code> de la carpeta (Firefox lo quita al cerrarse; repítelo cuando lo necesites).</>,
           <>Genera abajo un <b>código de conexión</b>, haz clic en el ícono de la extensión, pégalo y dale <b>Guardar y probar</b>.</>,
-          <>En LucidSales abre <b>Editar producto</b> y toca <b>Importar a DealFlow</b> (abajo a la derecha). La extensión abre cada sección, lee los combos, sube fotos y videos y crea el producto en tu tienda. Al final te da el enlace para revisarlo.</>,
+          <>Entra a LucidSales y toca <b>Importar a DealFlow</b> (abajo a la derecha). Marca los productos que quieres (los que ya trajiste salen como <b>Ya importado</b>) y dale <b>Importar</b>. Cada uno llega con su precio, combos, variantes, fotos, videos, testimonios, reglas, preguntas y mensaje inicial; revísalo antes de vender.</>,
         ]}
       />
     </IntegracionFila>

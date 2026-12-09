@@ -56,5 +56,8 @@ api.runtime.onMessage.addListener((msg, _sender, responder) => {
   if (msg.tipo === 'yo') { llamar('/api/ext/yo', 'GET').then(responder); return true; }
   if (msg.tipo === 'subir') { subir(msg.url, msg.nombre, msg.dataUrl).then(responder); return true; }
   if (msg.tipo === 'producto') { llamar('/api/ext/importar/producto', 'POST', msg.datos).then(responder); return true; }
+  // Versión 2 (LucidSales por datos): qué ya está en la tienda, e importar un producto elegido.
+  if (msg.tipo === 'lucidImportados') { llamar('/api/ext/importar/lucid', 'GET').then(responder); return true; }
+  if (msg.tipo === 'lucidProducto') { llamar('/api/ext/importar/lucid', 'POST', { producto: msg.producto }).then(responder); return true; }
   return false;
 });
