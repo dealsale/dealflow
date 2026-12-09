@@ -319,6 +319,17 @@ function ImportarLucidCard() {
       abierta={abierta}
       onToggle={() => setAbierta((v) => !v)}
     >
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Video tutorial (1 minuto)</div>
+        <video
+          src="/videos/tutorial-importar-lucidsales.mp4"
+          poster="/videos/tutorial-importar-lucidsales.jpg"
+          controls
+          preload="none"
+          playsInline
+          style={{ width: '100%', maxWidth: 720, borderRadius: 12, display: 'block', background: '#050713' }}
+        />
+      </div>
       <ExtensionDescarga
         titulo="Extensión DealFlow · Importar productos"
         desc={<>Un botón <b>Importar a DealFlow</b> en <code>panel.lucidsales.co</code> que te muestra todos tus productos para elegir cuáles traer.</>}
