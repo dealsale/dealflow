@@ -2545,12 +2545,34 @@ async function crearGuia(storeId: string, c: EffiCfg, g: OpcionesGuia, o: Fila, 
     body.idempotency_key = `${String(body.idempotency_key).slice(0, 28)}-r${Date.now().toString(36).slice(-5)}`;
     r = await effi<{ guias?: Fila[] }>(c.apiKey, 'POST', '/api/guia_transporte', { body });
   }
+  // Effi exige que la guía salga con el remitente que tiene configurado el convenio Dropshipping
+  // (puede haber varios remitentes con el nombre de la tienda en direcciones distintas). Effi
+  // dice cuál es: «…del remitente del Convenio Dropshipping (9 - Chic store | …)». Se usa ese,
+  // se recuerda para el convenio del pedido y se reintenta una sola vez.
+  let remUsado = txt(g.remitente);
+  if (!r.ok) {
+    const delConvenio = mensajeError(r).match(/remitente del convenio dropshipping\s*\(\s*(\d+)\s*-/i)?.[1] || '';
+    if (delConvenio && delConvenio !== remUsado && (!vigentes || vigentes.has(delConvenio))) {
+      const cv = convenioDelPedido((db.prepare('SELECT effi_convenio FROM orders WHERE id = ?').get(txt(o.id)) as Fila | undefined) || o);
+      if (cv) fijarRemitenteConvenio(storeId, cv, delConvenio);
+      const nombre = vigentes?.get(delConvenio) || `#${delConvenio}`;
+      trazar(storeId, txt(o.id), { etapa: 'guia', nivel: 'warn', titulo: `Effi pidió el remitente del convenio: se reintenta con ${nombre}`,
+        detalle: `Effi no aceptó el remitente ${nombreRem}: el convenio Dropshipping usa ${nombre}.${cv ? ' Quedó guardado como la bodega de ese proveedor para sus próximos pedidos.' : ''}` });
+      registrarLog(storeId, 'info', 'despacho', `DF-${numero}: Effi exige el remitente del convenio (${nombre}) en vez de ${nombreRem}; se reintenta la guía con ese remitente${cv ? ' y queda guardado para el convenio ' + cv : ''}.`);
+      remUsado = delConvenio;
+      body.remitente = [Number(delConvenio)];
+      body.idempotency_key = `${String(body.idempotency_key).slice(0, 28)}-c${Date.now().toString(36).slice(-5)}`;
+      r = await effi<{ guias?: Fila[] }>(c.apiKey, 'POST', '/api/guia_transporte', { body });
+    }
+  }
   if (!r.ok) {
     const m = mensajeError(r);
     // Errores de configuración de la cuenta de Effi: se dice qué hacer.
     const pista = /no tiene configurado el c[oó]digo de sucursal/i.test(m)
       ? ' → En Effi, entra a Remitentes (o Transportadoras), abre ese remitente y ponle el código de sucursal de esa transportadora (te lo da la transportadora o el soporte de Effi). Mientras tanto puedes generar la guía con otra transportadora u otro remitente desde el pedido.'
-      : '';
+      : /remitente del convenio dropshipping/i.test(m)
+        ? ' → Genera la guía desde el pedido eligiendo el remitente que dice Effi (el del convenio) y marca "Recordar" para que los próximos pedidos de ese proveedor salgan solos.'
+        : '';
     const e = `La remisión quedó creada, pero Effi no creó la guía: ${m}${pista}`;
     registrarLog(storeId, 'warn', 'despacho', `DF-${numero}: ${e}`);
     return { error: e };
@@ -2562,8 +2584,8 @@ async function crearGuia(storeId: string, c: EffiCfg, g: OpcionesGuia, o: Fila, 
   if (url) db.prepare('UPDATE orders SET guia_url = ? WHERE id = ?').run(url, txt(o.id));
   db.prepare('UPDATE orders SET effi_guia = ?, guia = CASE WHEN ? != \'\' THEN ? ELSE guia END, transportadora = CASE WHEN ? != \'\' THEN ? ELSE transportadora END WHERE id = ?')
     .run(JSON.stringify({ sucursal: txt(gg.sucursal), id: txt(gg.id), id_transaccion: txt(gg.id_transaccion) }), guia, guia, transportadora, transportadora, txt(o.id));
-  registrarLog(storeId, 'info', 'despacho', `DF-${numero}: guía ${txt(gg.id_transaccion)}${guia ? ` (${transportadora} ${guia})` : ''} creada en Effi desde el remitente ${nombreRem}.`);
-  aprenderRemitente(storeId, convenioDelPedido(o), txt(g.remitente));
+  registrarLog(storeId, 'info', 'despacho', `DF-${numero}: guía ${txt(gg.id_transaccion)}${guia ? ` (${transportadora} ${guia})` : ''} creada en Effi desde el remitente ${vigentes?.get(remUsado) || `#${remUsado}`}.`);
+  aprenderRemitente(storeId, convenioDelPedido(o), remUsado);
   return { guia, transportadora, idTransaccion: txt(gg.id_transaccion), url };
 }
 
