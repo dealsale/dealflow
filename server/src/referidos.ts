@@ -7,6 +7,8 @@
  *  - Cada vez que una cuenta de la red paga su activación o una mensualidad (aunque sea con un cupón
  *    gratis), a la cuenta que la refirió se le abona su valor (por defecto $50.000) en la billetera,
  *    de donde lo puede retirar cuando quiera. Los días que se dan a mano no cuentan: solo pagos.
+ *  - Si se mete a mano en una red una cuenta que ya había pagado, el superadmin puede abonar esos
+ *    pagos anteriores con un botón (abonarPagosAnteriores).
  *  - Es idempotente por la referencia del pago: un mismo pago nunca abona dos veces.
  */
 import type { Router } from 'express';
@@ -173,6 +175,52 @@ export function abonarPorPago(referidaId: string, referenciaPago: string, tipoPa
   return true;
 }
 
+/**
+ * Pagos de una cuenta (activación y mensualidades aprobadas, también los de cupón gratis) que
+ * todavía no le abonaron a nadie. Pasa con las cuentas que se meten a mano en una red cuando
+ * ya habían pagado: el superadmin decide abonarlos desde el panel.
+ */
+function pagosSinAbonar(referidaId: string): { referencia: string; tipo: string }[] {
+  return db.prepare(`SELECT referencia, tipo FROM pagos WHERE store_id = ? AND estado = 'aprobado' AND tipo IN ('inicial','renta')
+    AND referencia NOT IN (SELECT referencia_pago FROM referidos_abonos)
+    AND referencia NOT IN (SELECT referencia_pago FROM referidos_fuera) ORDER BY created_at`).all(referidaId) as { referencia: string; tipo: string }[];
+}
+
+// Pagos cuyo referido el dueño ya liquidó por fuera (antes del sistema): no se abonan ni se
+// vuelven a mostrar como pendientes. Los pagos siguientes de esa cuenta sí abonan normal.
+db.exec(`CREATE TABLE IF NOT EXISTS referidos_fuera (
+  referencia_pago TEXT PRIMARY KEY,
+  referida_store_id TEXT NOT NULL,
+  quien TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+
+/** El superadmin marca los pagos pendientes de una cuenta como ya liquidados por fuera (sin abonar nada). */
+export function marcarPagadosPorFuera(referidaId: string, quien: string): { ok: true; marcados: number } | { error: string } {
+  const pendientes = pagosSinAbonar(referidaId);
+  if (!pendientes.length) return { error: 'Esta cuenta no tiene pagos pendientes.' };
+  const ins = db.prepare('INSERT OR IGNORE INTO referidos_fuera (referencia_pago, referida_store_id, quien) VALUES (?,?,?)');
+  db.transaction(() => { for (const p of pendientes) ins.run(p.referencia, referidaId, quien.slice(0, 80)); })();
+  const red = db.prepare('SELECT referidor_store_id FROM referidos_red WHERE referida_store_id = ?').get(referidaId) as Fila | undefined;
+  if (red) registrarLog(txt(red.referidor_store_id), 'info', 'referidos', `${quien} marcó ${pendientes.length} pago${pendientes.length === 1 ? '' : 's'} anterior${pendientes.length === 1 ? '' : 'es'} de ${nombreTienda(referidaId)} como ya liquidado${pendientes.length === 1 ? '' : 's'} por fuera.`);
+  return { ok: true, marcados: pendientes.length };
+}
+
+/** El superadmin abona a su referidor los pagos anteriores de una cuenta de la red (nunca dos veces el mismo pago). */
+export function abonarPagosAnteriores(referidaId: string, quien: string): { ok: true; abonados: number; total: number } | { error: string } {
+  const red = db.prepare(`SELECT r.referidor_store_id, c.monto, c.activo FROM referidos_red r JOIN referidos_cuentas c ON c.store_id = r.referidor_store_id
+    WHERE r.referida_store_id = ?`).get(referidaId) as Fila | undefined;
+  if (!red) return { error: 'Esa cuenta no está en ninguna red.' };
+  if (!num(red.activo)) return { error: 'El programa de quien la refirió está en pausa: reactívalo primero.' };
+  const pendientes = pagosSinAbonar(referidaId);
+  if (!pendientes.length) return { error: 'Esta cuenta no tiene pagos sin abonar.' };
+  let abonados = 0;
+  for (const p of pendientes) if (abonarPorPago(referidaId, p.referencia, p.tipo)) abonados++;
+  const total = abonados * Math.round(num(red.monto));
+  if (abonados) registrarLog(txt(red.referidor_store_id), 'info', 'referidos', `${quien} abonó ${abonados} pago${abonados === 1 ? '' : 's'} anterior${abonados === 1 ? '' : 'es'} de ${nombreTienda(referidaId)} (${pesos(total)}).`);
+  return { ok: true, abonados, total };
+}
+
 // ── Lecturas ────────────────────────────────────────────────────────────────
 function redDe(referidorId: string, conCorreo: boolean) {
   const filas = db.prepare(`SELECT r.referida_store_id id, r.origen, r.created_at, s.nombre, s.correo, s.inicial_pagado, s.plan_vence, s.plan,
@@ -182,6 +230,7 @@ function redDe(referidorId: string, conCorreo: boolean) {
   return filas.map((f) => ({
     id: txt(f.id), nombre: txt(f.nombre), ...(conCorreo ? { correo: txt(f.correo) } : {}), origen: txt(f.origen) as 'link' | 'manual',
     desde: txt(f.created_at), estado: estadoPlan(f), vence: txt(f.plan_vence).slice(0, 10), plan: txt(f.plan), ganado: num(f.ganado), pagos: num(f.pagos),
+    ...(conCorreo ? { sinAbonar: pagosSinAbonar(txt(f.id)).length } : {}),
   }));
 }
 function totales(referidorId: string) {
@@ -236,6 +285,12 @@ export function rutasReferidos(api: Router) {
   });
   api.post('/superadmin/referidos/:storeId/red', requireAuth, requireSuperAdmin, (req, res) => {
     responder(res, agregarARed(String(req.params.storeId), String(req.body?.storeId || ''), quien(req)));
+  });
+  api.post('/superadmin/referidos/red/:storeId/abonar', requireAuth, requireSuperAdmin, (req, res) => {
+    responder(res, abonarPagosAnteriores(String(req.params.storeId), quien(req)));
+  });
+  api.post('/superadmin/referidos/red/:storeId/pagado-fuera', requireAuth, requireSuperAdmin, (req, res) => {
+    responder(res, marcarPagadosPorFuera(String(req.params.storeId), quien(req)));
   });
   api.delete('/superadmin/referidos/red/:storeId', requireAuth, requireSuperAdmin, (req, res) => {
     responder(res, quitarDeRed(String(req.params.storeId)));

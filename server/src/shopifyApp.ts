@@ -407,6 +407,9 @@ export async function sincronizarCobro(storeId: string): Promise<{ activo: boole
   if (!db.prepare('SELECT 1 FROM pagos WHERE referencia = ?').get(ref)) {
     db.prepare("INSERT INTO pagos (id, store_id, plan, monto, referencia, estado, gateway, tipo, transaccion) VALUES (?,?,?,0,?,'aprobado','shopify',?,?)")
       .run(randomBytes(12).toString('hex'), storeId, plan, ref, st.inicial_pagado ? 'renta' : 'inicial', sub.id);
+    // Referidos: el pago por Shopify también le abona a quien la refirió.
+    const tipo = st.inicial_pagado ? 'renta' : 'inicial';
+    void import('./referidos.js').then((r) => r.abonarPorPago(storeId, ref, tipo)).catch((e) => console.error('[referidos] pago shopify', ref, e));
     registrarLog(storeId, 'info', 'plan', `Plan ${plan} activo con la facturación de Shopify${sub.test ? ' (cobro de prueba)' : ''} hasta ${vence}.`);
   }
   return { activo: true, plan, vence, prueba: sub.test };

@@ -5,7 +5,7 @@ import { notificar, confirmar, pedirTexto } from '../../components/dialogs';
 import { ESTADO_REFERIDA, fechaCorta } from '../../components/ReferidosTienda';
 import { fmt } from '../../lib/format';
 import {
-  apiReferidosAdmin, apiActivarReferidor, apiEditarReferidor, apiAgregarARed, apiQuitarDeRed, linkReferido,
+  apiReferidosAdmin, apiActivarReferidor, apiEditarReferidor, apiAgregarARed, apiQuitarDeRed, apiAbonarAnteriores, apiPagadoPorFuera, linkReferido,
   type ReferidosAdmin, type ReferidorAdmin,
 } from '../../lib/api';
 
@@ -91,10 +91,24 @@ export function Referidos() {
   };
   const agregar = async (c: ReferidorAdmin, t: Tienda) => {
     const otra = t.red && t.red !== c.storeId ? nombreDe(t.red) : '';
-    if (!(await confirmar({ titulo: `Agregar ${t.nombre} a la red de ${c.nombre}`, mensaje: `${otra ? `Hoy está en la red de ${otra}: pasará a la de ${c.nombre}. ` : ''}Desde su próxima activación o mensualidad, a ${c.nombre} se le abonan ${fmt(c.monto)}. Los pagos que ya hizo no cuentan.`, aceptar: 'Agregar' }))) return;
+    if (!(await confirmar({ titulo: `Agregar ${t.nombre} a la red de ${c.nombre}`, mensaje: `${otra ? `Hoy está en la red de ${otra}: pasará a la de ${c.nombre}. ` : ''}Por cada activación o mensualidad que pague (aunque sea con cupón), a ${c.nombre} se le abonan ${fmt(c.monto)}. Si ya había pagado antes, después de agregarla te aparece el botón «Abonar» para sumar esos pagos.`, aceptar: 'Agregar' }))) return;
     const r = await apiAgregarARed(c.storeId, t.id);
     if (r.error) { notificar(r.error, 'error'); return; }
     notificar(`${t.nombre} ya está en la red de ${c.nombre}.`, 'ok'); cargar();
+  };
+  const abonarAnteriores = async (c: ReferidorAdmin, x: ReferidorAdmin['red'][number]) => {
+    const n = x.sinAbonar || 0;
+    if (!(await confirmar({ titulo: `Abonar pagos anteriores de ${x.nombre}`, mensaje: `${x.nombre} tiene ${n} pago${n === 1 ? '' : 's'} (activación o mensualidad, con o sin cupón) que todavía no ${n === 1 ? 'le ha' : 'le han'} abonado a nadie. A ${c.nombre} se le ${n === 1 ? 'abona' : 'abonan'} ${fmt(n * c.monto)} en su billetera (${fmt(c.monto)} por pago). Ningún pago se abona dos veces.`, aceptar: `Abonar ${fmt(n * c.monto)}` }))) return;
+    const r = await apiAbonarAnteriores(x.id);
+    if (r.error) { notificar(r.error, 'error'); return; }
+    notificar(`Listo: ${fmt(r.data?.total || 0)} abonados a ${c.nombre}.`, 'ok'); cargar();
+  };
+  const pagadoPorFuera = async (c: ReferidorAdmin, x: ReferidorAdmin['red'][number]) => {
+    const n = x.sinAbonar || 0;
+    if (!(await confirmar({ titulo: `${x.nombre}: ya se lo pagaste a ${c.nombre}`, mensaje: `${n === 1 ? 'El pago anterior' : `Los ${n} pagos anteriores`} de ${x.nombre} ${n === 1 ? 'queda como ya liquidado' : 'quedan como ya liquidados'} por fuera: no se le abona nada ahora a ${c.nombre}. Desde la próxima mensualidad que pague ${x.nombre}, sí se le abona normal.`, aceptar: 'Ya se lo pagué' }))) return;
+    const r = await apiPagadoPorFuera(x.id);
+    if (r.error) { notificar(r.error, 'error'); return; }
+    notificar(`Listo: ${x.nombre} cuenta desde su próximo pago.`, 'ok'); cargar();
   };
   const quitar = async (c: ReferidorAdmin, id: string, nombre: string) => {
     if (!(await confirmar({ titulo: `Sacar a ${nombre}`, mensaje: `Sale de la red de ${c.nombre}: sus próximos pagos ya no le abonan. Lo ya ganado no se toca.`, aceptar: 'Sacar', peligro: true }))) return;
@@ -199,6 +213,17 @@ export function Referidos() {
                                 </div>
                                 <span style={{ fontSize: 11.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999, color: e.color, background: `${e.color}22` }}>{e.texto}{x.estado !== 'sin_activar' && x.vence ? ` · vence ${x.vence}` : ''}</span>
                                 <div style={{ minWidth: 110, textAlign: 'right' }}><b>{fmt(x.ganado)}</b><div style={{ fontSize: 11.5, color: 'var(--df-text-muted)' }}>{x.pagos} pago{x.pagos === 1 ? '' : 's'}</div></div>
+                                {(x.sinAbonar || 0) > 0 && c.activo && (
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <span style={{ fontSize: 11.5, color: 'var(--df-text-muted)' }}>{x.sinAbonar} pago{x.sinAbonar === 1 ? '' : 's'} sin abonar:</span>
+                                    <button style={{ ...btnPrin, padding: '6px 10px' }} title="Abonar en la billetera los pagos que hizo y que no le abonaron a nadie" onClick={() => void abonarAnteriores(c, x)}>
+                                      Abonar {fmt((x.sinAbonar || 0) * c.monto)}
+                                    </button>
+                                    <button style={{ ...btn, padding: '6px 10px' }} title="Ya le liquidaste este referido por fuera: no se abona nada y cuenta desde su próximo pago" onClick={() => void pagadoPorFuera(c, x)}>
+                                      Ya lo pagué por fuera
+                                    </button>
+                                  </div>
+                                )}
                                 <button style={{ ...btn, padding: '6px 9px' }} title="Sacar de la red" onClick={() => void quitar(c, x.id, x.nombre)}><Icono nombre="cerrar" tam={14} /></button>
                               </div>
                             );

@@ -1042,7 +1042,7 @@ export const apiResolverEscaladoDF = (id: string, respuesta: string) => req<{ ok
 
 // ── Referidos ──
 export type EstadoReferida = 'sin_activar' | 'activa' | 'vencida';
-export interface CuentaReferida { id: string; nombre: string; correo?: string; origen: 'link' | 'manual'; desde: string; estado: EstadoReferida; vence: string; plan: string; ganado: number; pagos: number }
+export interface CuentaReferida { id: string; nombre: string; correo?: string; origen: 'link' | 'manual'; desde: string; estado: EstadoReferida; vence: string; plan: string; ganado: number; pagos: number; sinAbonar?: number }
 export interface ProgramaReferidos {
   activo: boolean; codigo: string; monto: number; ganado: number; ganadoMes: number; red: CuentaReferida[];
   abonos: { id: string; cuenta: string; tipo: string; monto: number; fecha: string }[];
@@ -1055,6 +1055,8 @@ export const apiReferidosAdmin = () => req<ReferidosAdmin>('/api/superadmin/refe
 export const apiActivarReferidor = (storeId: string, monto: number) => req<{ ok: true; codigo: string }>('/api/superadmin/referidos', 'POST', { storeId, monto });
 export const apiEditarReferidor = (storeId: string, cambios: { monto?: number; activo?: boolean; codigo?: string }) => req<{ ok: true }>(`/api/superadmin/referidos/${encodeURIComponent(storeId)}`, 'PATCH', cambios);
 export const apiAgregarARed = (referidorId: string, storeId: string) => req<{ ok: true; movida: string }>(`/api/superadmin/referidos/${encodeURIComponent(referidorId)}/red`, 'POST', { storeId });
+export const apiAbonarAnteriores = (storeId: string) => req<{ ok: true; abonados: number; total: number }>(`/api/superadmin/referidos/red/${encodeURIComponent(storeId)}/abonar`, 'POST');
+export const apiPagadoPorFuera = (storeId: string) => req<{ ok: true; marcados: number }>(`/api/superadmin/referidos/red/${encodeURIComponent(storeId)}/pagado-fuera`, 'POST');
 export const apiQuitarDeRed = (storeId: string) => req<{ ok: true }>(`/api/superadmin/referidos/red/${encodeURIComponent(storeId)}`, 'DELETE');
 
 export interface BodegaProvDF { empresa: string; telefono: string; email: string; direccion: string; referencia: string; departamento: string; ciudad: string; nit: string }
