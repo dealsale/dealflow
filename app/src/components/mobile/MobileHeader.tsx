@@ -1,5 +1,5 @@
 import type { DealFlowState } from '../../hooks/useDealFlowState';
-import logo from '../../assets/logo.png';
+import { LogoDF } from '../Navidad';
 import { NotificationsMenu } from '../NotificationsMenu';
 import { ProfileMenu } from '../ProfileMenu';
 import { BotonSoporte } from '../BotonSoporte';
@@ -29,7 +29,7 @@ export function MobileHeader({ df }: { df: DealFlowState }) {
         </svg>
       </div>
       <a href="/inicio" title="Ir a la página de inicio de DealFlow" style={{ display: 'flex', flexShrink: 0 }}>
-        <img src={logo} alt="DealFlow" style={{ width: 28, height: 25, objectFit: 'contain' }} />
+        <LogoDF ancho={28} alto={25} />
       </a>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, fontSize: 15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{df.headerTitle}</div>

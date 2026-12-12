@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { DealFlowState } from '../../hooks/useDealFlowState';
 import type { AdminSection, VendedorSection } from '../../types';
-import logo from '../../assets/logo.png';
+import { LogoDF } from '../Navidad';
 import type { ReactNode } from 'react';
 import {
   IconAsistente, IconBiblioteca, IconComentarios, IconCRM, IconCuentas, IconDealShop, IconEquipo, IconEstadisticas, IconIntegraciones,
@@ -92,7 +92,7 @@ export function MobileDrawer({ df }: { df: DealFlowState }) {
         }}
       >
         <a href="/inicio" title="Ir a la página de inicio de DealFlow" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 18px', textDecoration: 'none' }}>
-          <img src={logo} alt="DealFlow" style={{ width: 30, height: 27, objectFit: 'contain' }} />
+          <LogoDF ancho={30} alto={27} />
           <span style={{ color: '#fff', fontWeight: 800, fontSize: 16 }}>DealFlow</span>
         </a>
 

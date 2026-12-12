@@ -65,6 +65,7 @@ import { Planes } from './sections/admin/Planes';
 import { Cupones } from './sections/admin/Cupones';
 import { Referidos } from './sections/admin/Referidos';
 import { ConectorClaude } from './components/ConectorClaude';
+import { LucesNavidad, NieveNavidad } from './components/Navidad';
 import { Contabilidad } from './sections/admin/Contabilidad';
 import { Guias } from './sections/admin/Guias';
 import { Superadmin } from './sections/admin/Superadmin';
@@ -466,6 +467,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
       {df.sidebarVisible && <Sidebar df={df} />}
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <LucesNavidad />
         <Header df={df} />
         <main style={{ flex: 1, overflowY: 'auto', padding: '26px 28px 40px' }}>
           {df.isVendedor && df.section === 'resumen' && (df.esRestaurante ? <ResumenRest ir={(x) => df.go(x as VendedorSection)} /> : <Resumen df={df} />)}
@@ -493,6 +495,7 @@ function DesktopApp({ df }: { df: DealFlowState }) {
         </main>
       </div>
 
+      <NieveNavidad />
       {df.floatingNav && <FloatingNav df={df} />}
       <AsistenteSoporte usuario={df.sessionUser?.email || 'anon'} seccion={df.isAdmin ? `admin/${df.adminSection}` : df.section} oculto={df.hasSelectedOrder} />
       <VentanaLlamada />
@@ -524,6 +527,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
     >
       {df.theme === 'premium' && <div className="df-aurora" aria-hidden="true"><i /><i /><i /><i /></div>}
       <MobileHeader df={df} />
+      <LucesNavidad fondo="#0F172A" alto={24} />
 
       <main style={{ flex: 1, overflowY: 'auto', padding: '18px 16px 90px' }}>
         {df.isVendedor && df.section === 'resumen' && (df.esRestaurante ? <ResumenRest ir={(x) => df.go(x as VendedorSection)} /> : <MResumen df={df} />)}
@@ -550,6 +554,7 @@ function MobileApp({ df }: { df: DealFlowState }) {
         {df.isAdmin && <AdminContent df={df} />}
       </main>
 
+      <NieveNavidad />
       {df.floatingNav && <FloatingNav df={df} />}
       <AsistenteSoporte mobile usuario={df.sessionUser?.email || 'anon'} seccion={df.isAdmin ? `admin/${df.adminSection}` : df.section} oculto={df.hasSelectedOrder || df.mobileChatOpen} />
       <VentanaLlamada mobile />

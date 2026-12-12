@@ -3,7 +3,7 @@ import { Icono, IcoTexto } from './Icono';
 import { cambiarIdiomaUI, idiomaUI, t } from '../i18n/traductor';
 import type { DealFlowState } from '../hooks/useDealFlowState';
 import { apiOlvide, apiRestablecer, apiValidarRestablecer, apiQuienInvita, codigoReferido, olvidarReferido } from '../lib/api';
-import logo from '../assets/logo.png';
+import { LogoDF } from './Navidad';
 
 /*
  * Pantalla de inicio de sesión / registro con el mismo lenguaje visual de la
@@ -345,7 +345,7 @@ export function Login({ df }: { df: DealFlowState }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <a href="/inicio" title="Ir a la página de inicio de DealFlow" style={{ display: 'flex', alignItems: 'center', gap: 12, textDecoration: 'none', color: 'inherit' }}>
           <div style={{ width: 44, height: 44, borderRadius: 13, background: 'rgba(255,255,255,.05)', border: `1px solid ${C.lineStrong}`, display: 'grid', placeItems: 'center' }}>
-            <img src={logo} alt="" style={{ width: 30, height: 27, objectFit: 'contain' }} />
+            <LogoDF ancho={30} alto={27} alt="" />
           </div>
           <span style={{ fontWeight: 800, fontSize: 22, letterSpacing: '-0.02em' }}>DealFlow</span>
           </a>
@@ -380,7 +380,7 @@ export function Login({ df }: { df: DealFlowState }) {
         <div style={{ width: 410, maxWidth: '100%', margin: 'auto 0' }}>
           {/* logo visible en celular (el panel de marca se oculta) */}
           <a href="/inicio" title="Ir a la página de inicio de DealFlow" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 20, textDecoration: 'none', color: 'inherit' }} className="dfl-mobile-brand">
-            <img src={logo} alt="DealFlow" style={{ width: 40, height: 36, objectFit: 'contain', filter: 'drop-shadow(0 6px 14px rgba(70,216,255,.35))' }} />
+            <LogoDF ancho={40} alto={36} style={{ filter: 'drop-shadow(0 6px 14px rgba(70,216,255,.35))' }} />
             <span style={{ fontWeight: 800, fontSize: 23, letterSpacing: '-0.02em' }}>DealFlow</span>
           </a>
 

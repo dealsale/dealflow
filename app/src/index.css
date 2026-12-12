@@ -777,3 +777,12 @@ h1, h2, h3 { font-family: 'Sora', 'Plus Jakarta Sans', system-ui, sans-serif; le
 /* Iconos de DealFlow (app/public/iconos-df): el de «cargando / guardando» gira. */
 @keyframes dfIconoGira { to { transform: rotate(360deg); } }
 .df-icono-gira { animation: dfIconoGira .9s linear infinite; }
+
+/* ── Navidad (solo decoración; ver components/Navidad.tsx) ── */
+.df-luces { display: flex; flex-shrink: 0; overflow: hidden; pointer-events: none; }
+.df-luz { animation: dfLuz 2.4s ease-in-out infinite; }
+@keyframes dfLuz { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.df-nieve { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+.df-nieve span { position: absolute; top: -14px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff 0%, #E6EEF8 60%, #CFDCEC 100%); box-shadow: 0 0 3px rgba(100,116,139,.35); animation: dfNieve linear infinite; }
+@keyframes dfNieve { to { transform: translate3d(26px, calc(100vh + 30px), 0); } }
+@media (prefers-reduced-motion: reduce) { .df-nieve { display: none; } .df-luz { animation: none; } }
