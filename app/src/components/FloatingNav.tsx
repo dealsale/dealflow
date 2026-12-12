@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icono } from './Icono';
 import type { DealFlowState } from '../hooks/useDealFlowState';
-import logo from '../assets/logo.png';
+import { LogoDF } from './Navidad';
 import {
   IconAsistente,
   IconCRM,
@@ -137,7 +137,7 @@ export function FloatingNav({ df }: { df: DealFlowState }) {
           display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 12px 30px -8px rgba(0,0,0,.55)', padding: 0,
         }}
       >
-        <img src={logo} alt="Menú" style={{ width: 34, height: 30, objectFit: 'contain' }} />
+        <LogoDF ancho={34} alto={30} alt="Menú" />
       </button>
     </div>
   );
