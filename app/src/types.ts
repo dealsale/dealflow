@@ -55,6 +55,8 @@ export interface Order {
   confirmacion?: string;
   confirmacionError?: string;
   shopifyEnviado?: boolean;
+  /** Tienda Shopify de la que vino el pedido (una tienda de DealFlow puede tener varias). */
+  shopifyShop?: string;
   /** canal del que vino: whatsapp | instagram | messenger | shopify | web | landing | manual */
   origen?: string;
   /** Landing (Tienda en línea) de la que vino el pedido. */

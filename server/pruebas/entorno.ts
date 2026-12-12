@@ -14,11 +14,13 @@ import { mock } from 'node:test';
 const carpeta = mkdtempSync(path.join(tmpdir(), 'dealflow-pruebas-'));
 export const META = 'http://meta.prueba/v20.0';
 export const DROPI = 'http://dropi.prueba';
+export const SHOPIFY = 'http://shopify.prueba';
 
 process.env.DATA_DIR = carpeta;
 process.env.GRAPH_URL = META;
 process.env.DROPI_BASE_URL = DROPI;
 process.env.EFFI_BASE_URL = 'http://effi.prueba';
+process.env.SHOPIFY_TEST_BASE = SHOPIFY;
 process.env.NODE_ENV = 'test';
 // Sin esperas entre envíos (en producción son ~3,5 s para no disparar en ráfaga).
 process.env.BOT_MIN_GAP_MS = '1';
@@ -31,12 +33,17 @@ export interface Llamada { url: string; metodo: string; cuerpo: Record<string, a
 export const llamadas: Llamada[] = [];
 /** Lo que el servidor le consultó a Dropi durante la prueba. */
 export const aDropi: Llamada[] = [];
+/** Lo que el servidor le pidió a Shopify (con la llave usada, que dice a CUÁL tienda Shopify le habló). */
+export const aShopify: (Llamada & { llave: string })[] = [];
 /** Intentos de salir a internet hacia cualquier otro lado (IA, correo, avisos…): se bloquean y quedan anotados. */
 export const bloqueadas: string[] = [];
 
 type Respuesta = { status: number; json: unknown };
 let respuesta: (l: Llamada) => Respuesta | undefined = () => undefined;
 let respuestaDropi: (l: Llamada & { ruta: string }) => Respuesta | undefined = () => undefined;
+let respuestaShopify: (l: Llamada & { llave: string }) => Respuesta | undefined = () => undefined;
+/** Define lo que «responde Shopify» (sin respuesta = datos vacíos). */
+export function shopifyResponde(f: (l: Llamada & { llave: string }) => Respuesta | undefined): void { respuestaShopify = f; }
 /** Cambia lo que «responde Meta» (por ejemplo, para simular un rechazo). */
 export function metaResponde(f: (l: Llamada) => Respuesta | undefined): void { respuesta = f; }
 /** Define lo que «responde Dropi» según la ruta consultada (sin respuesta = 404). */
@@ -46,8 +53,10 @@ export function dropiResponde(f: (l: Llamada & { ruta: string }) => Respuesta | 
 export function reiniciarMeta(): void {
   llamadas.length = 0;
   aDropi.length = 0;
+  aShopify.length = 0;
   bloqueadas.length = 0;
   respuesta = () => undefined;
+  respuestaShopify = () => undefined;
   respuestaDropi = () => undefined;
   mock.timers.reset();
 }
@@ -71,7 +80,7 @@ export function ponerHora(hora: number): void {
 
 const json = (r: Respuesta) => new Response(JSON.stringify(r.json), { status: r.status, headers: { 'content-type': 'application/json' } });
 let n = 0;
-globalThis.fetch = (async (entrada: unknown, init?: { method?: string; body?: unknown }) => {
+globalThis.fetch = (async (entrada: unknown, init?: { method?: string; body?: unknown; headers?: Record<string, string> }) => {
   const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : String((entrada as { url?: string }).url);
   let cuerpo: Record<string, any> = {};
   if (typeof init?.body === 'string') { try { cuerpo = JSON.parse(init.body); } catch { cuerpo = { crudo: init.body }; } }
@@ -83,6 +92,11 @@ globalThis.fetch = (async (entrada: unknown, init?: { method?: string; body?: un
   if (url.startsWith(DROPI)) {
     aDropi.push(llamada);
     return json(respuestaDropi({ ...llamada, ruta: url.slice(DROPI.length) }) || { status: 404, json: { isSuccess: false, message: 'no encontrado' } });
+  }
+  if (url.startsWith(SHOPIFY)) {
+    const l = { ...llamada, llave: String(init?.headers?.['X-Shopify-Access-Token'] || '') };
+    aShopify.push(l);
+    return json(respuestaShopify(l) || { status: 200, json: { data: {} } });
   }
   bloqueadas.push(url);
   throw new Error(`[pruebas] llamada a internet bloqueada: ${url}`);

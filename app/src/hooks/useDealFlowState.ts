@@ -80,7 +80,7 @@ import { apiEffiApiEstado, type EffiApiEstado,
   apiCampanaCreativos,
   apiCampanaTextos,
   apiAdsConectar,
-  apiMetaEstado,
+  apiMetaEstado, apiMetaElegirPaginas, apiMetaQuitarPagina, apiAdsGuardarExtras, apiAdsPrincipal, type EstadoMeta, type CuentaAdsExtra,
   apiMetaConectar,
   apiMetaDesconectar,
   apiAdsSeleccionar,
@@ -611,6 +611,7 @@ function mapApiOrders(items: ApiOrder[]): Order[] {
     effiDevolucion: o.effiDevolucion || '',
     confirmacion: o.confirmacion || '', confirmacionError: o.confirmacionError || '',
     shopifyEnviado: !!o.shopifyEnviado,
+    shopifyShop: o.shopifyShop || '',
     origen: o.origen || '',
     landingId: o.landingId || '', landingNombre: o.landingNombre || '',
     leadId: o.leadId || '',
@@ -3086,6 +3087,14 @@ export function useDealFlowState() {
       void recargarPedidos();
     });
   }
+  /** Quita UNA tienda Shopify (si era la principal, la siguiente toma su lugar). */
+  function quitarShopify(shop: string) {
+    void apiShopifyDesconectar(shop).then(async (r) => {
+      if (r.error) { toast(r.error, 'error'); return; }
+      await cargarShopify();
+      toast(`Se quitó la tienda Shopify ${shop}.`, 'ok');
+    });
+  }
   function desconectarShopify() {
     void apiShopifyDesconectar().then(() => { setShopify({ conectado: false, shop: '', nombre: '' }); toast('Shopify desconectado.', 'ok'); });
   }
@@ -3172,11 +3181,13 @@ export function useDealFlowState() {
   }
   useEffect(() => {
     if (apiMode && sessionUser && !isAdmin && section === 'integraciones') { void reloadIntegraciones(); void reloadMetaEstado(); }
+    // En Pedidos se necesita saber cuántas tiendas Shopify hay, para decir de cuál vino cada pedido.
+    if (apiMode && sessionUser && !isAdmin && section === 'pedidos') void cargarShopify();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiMode, sessionUser, isAdmin, section]);
 
   // ── Canales Meta: Messenger + Instagram DM ──
-  const [metaEstado, setMetaEstado] = useState<{ messenger: boolean; instagram: boolean; paginas: string[] }>({ messenger: false, instagram: false, paginas: [] });
+  const [metaEstado, setMetaEstado] = useState<EstadoMeta>({ messenger: false, instagram: false, paginas: [] });
   const [metaMsg, setMetaMsg] = useState('');
   const [metaLoading, setMetaLoading] = useState(false);
   async function reloadMetaEstado() {
@@ -3194,7 +3205,8 @@ export function useDealFlowState() {
       const r = await apiMetaConectar(acceso);
       setMetaLoading(false);
       if (r.error || !r.data) { setMetaMsg(r.error || 'No pudimos conectar tus páginas.'); return; }
-      setMetaMsg(`✓ Conectadas ${r.data.paginas.length} página(s).`);
+      // Varias páginas en la cuenta de Facebook: la tienda marca cuáles quiere conectar.
+      setMetaMsg(r.data.elegir ? '✓ Elige abajo las páginas que quieres conectar a esta tienda.' : `✓ Conectadas ${r.data.paginas.length} página(s).`);
       void reloadMetaEstado();
     } catch (e) {
       setMetaLoading(false);
@@ -3203,6 +3215,20 @@ export function useDealFlowState() {
   }
   function desconectarMeta() {
     void apiMetaDesconectar().then(() => { setMetaMsg(''); void reloadMetaEstado(); });
+  }
+  async function elegirPaginasMeta(pageIds: string[]) {
+    setMetaLoading(true);
+    const r = await apiMetaElegirPaginas(pageIds);
+    setMetaLoading(false);
+    if (r.error || !r.data) { setMetaMsg(r.error || 'No pudimos conectar tus páginas.'); return; }
+    setMetaMsg(`✓ Conectadas ${r.data.paginas.length} página(s): ${r.data.paginas.map((p) => p.nombre).join(', ')}.`);
+    void reloadMetaEstado();
+  }
+  async function quitarPaginaMeta(pageId: string) {
+    const r = await apiMetaQuitarPagina(pageId);
+    if (r.error) { setMetaMsg(r.error); return; }
+    setMetaMsg('✓ Página quitada.');
+    void reloadMetaEstado();
   }
   async function cambiarCuentaMeta() {
     await apiMetaDesconectar(); setMetaMsg(''); await reloadMetaEstado();
@@ -3415,7 +3441,18 @@ export function useDealFlowState() {
       setMkError(e instanceof Error ? e.message : 'No pudimos conectar con Meta.');
     }
   }
-  function elegirCuentaAds(sel: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string }) {
+  /** Cuentas publicitarias adicionales (misma cuenta de Meta): se guardan y se trae su gasto. */
+  async function guardarExtrasAds(extras: CuentaAdsExtra[]) {
+    const r = await apiAdsGuardarExtras(extras);
+    if (r.error || !r.data) { setMkError(r.error || 'No pudimos guardar las cuentas.'); return false; }
+    setMkError(''); setAdsCuenta(r.data.ads); return true;
+  }
+  async function principalAds(id: string) {
+    const r = await apiAdsPrincipal(id);
+    if (r.error || !r.data) { setMkError(r.error || 'No pudimos cambiar la cuenta principal.'); return; }
+    setMkError(''); setAdsCuenta(r.data.ads);
+  }
+  function elegirCuentaAds(sel: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string; extras?: CuentaAdsExtra[] }) {
     void apiAdsSeleccionar(sel).then((r) => {
       if (r.error || !r.data) { setMkError(r.error || 'No pudimos guardar la cuenta.'); return; }
       setAdsCuenta(r.data.ads); setAdsOpciones(null);
@@ -4291,8 +4328,8 @@ export function useDealFlowState() {
     pasoProducto, pasoCreativos, pasoTextos,
     mkLoading, mkError, setMkError,
     mkCopied, copiarCopy,
-    adsCuenta, adsOpciones, conectarAds, elegirCuentaAds, desconectarAds, cambiarCuentaAds, publicarCampana,
-    metaEstado, metaMsg, metaLoading, conectarMeta, desconectarMeta, cambiarCuentaMeta,
+    adsCuenta, adsOpciones, conectarAds, elegirCuentaAds, desconectarAds, cambiarCuentaAds, publicarCampana, guardarExtrasAds, principalAds,
+    metaEstado, metaMsg, metaLoading, conectarMeta, desconectarMeta, cambiarCuentaMeta, elegirPaginasMeta, quitarPaginaMeta,
     mkSinCreditos,
     creditos,
     creditosMov,
@@ -4354,6 +4391,8 @@ export function useDealFlowState() {
     shopifyMetodo: shopify.metodo || '',
     shopifyNombre: shopify.nombre,
     shopifyShop: shopify.shop,
+    shopifyTiendas: shopify.tiendas || [],
+    quitarShopify,
     shopifyVia: shopify.via || 'manual',
     shopifyAppDisponible: !!shopify.appDisponible,
     instalarShopifyApp,

@@ -19,6 +19,7 @@ import { db, pj, uid, registrarLog, siguienteNumeroPedido } from './db.js';
 import { trazar } from './trazabilidad.js';
 import { idsDeItem } from './emparejar.js';
 import { desempacar, corregirPacksAntiguos } from './packs.js';
+import type { ShopifyCred } from './shopify.js';
 
 // Pedidos que ya entraron con packs contados como 1 unidad: se corrigen una vez al arrancar.
 setTimeout(corregirPacksAntiguos, 15_000);
@@ -560,33 +561,34 @@ async function despacharConfirmado(storeId: string, orderId: string): Promise<vo
 
 // ── Escrituras en Shopify ───────────────────────────────────────────────────
 
-async function gqlTienda<T>(storeId: string, query: string, variables: Record<string, unknown>): Promise<{ data?: T; error?: string }> {
-  const { credShopify, shopifyGQL } = await import('./shopify.js');
-  const c = credShopify(storeId);
-  if (!c) return { error: 'Shopify no está conectado.' };
+async function gqlTienda<T>(storeId: string, shop: string, query: string, variables: Record<string, unknown>): Promise<{ data?: T; error?: string }> {
+  const { credShopifyDe, shopifyGQL } = await import('./shopify.js');
+  // Cada pedido se escribe en SU tienda Shopify (una tienda de DealFlow puede tener varias).
+  const c = credShopifyDe(storeId, shop);
+  if (!c) return { error: shop ? `La tienda Shopify ${shop} ya no está conectada.` : 'Shopify no está conectado.' };
   const r = await shopifyGQL<T>(c, query, variables);
   return r.ok ? { data: r.data } : { error: r.error };
 }
 
 /** Agrega etiquetas al pedido en Shopify. */
 export async function etiquetar(storeId: string, orderId: string, tags: string[]): Promise<void> {
-  const o = db.prepare('SELECT shopify_gid FROM orders WHERE id = ?').get(orderId) as { shopify_gid: string } | undefined;
+  const o = db.prepare('SELECT shopify_gid, shopify_shop FROM orders WHERE id = ?').get(orderId) as { shopify_gid: string; shopify_shop: string } | undefined;
   if (!o?.shopify_gid) return;
-  const r = await gqlTienda<{ tagsAdd: { userErrors: { message: string }[] } }>(storeId, 'mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }', { id: o.shopify_gid, tags });
+  const r = await gqlTienda<{ tagsAdd: { userErrors: { message: string }[] } }>(storeId, o.shopify_shop, 'mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }', { id: o.shopify_gid, tags });
   const err = r.error || r.data?.tagsAdd.userErrors.map((e) => e.message).join(' · ');
   if (err) trazar(storeId, orderId, { etapa: 'pedido', nivel: 'warn', titulo: 'No se pudo etiquetar el pedido en Shopify', detalle: err });
 }
 
 /** Marca el pedido como enviado en Shopify con el número de guía. */
 export async function marcarEnviadoShopify(storeId: string, orderId: string): Promise<boolean> {
-  const o = db.prepare('SELECT shopify_gid, guia, transportadora, guia_url FROM orders WHERE id = ?').get(orderId) as { shopify_gid: string; guia: string; transportadora: string; guia_url: string } | undefined;
+  const o = db.prepare('SELECT shopify_gid, shopify_shop, guia, transportadora, guia_url FROM orders WHERE id = ?').get(orderId) as { shopify_gid: string; shopify_shop: string; guia: string; transportadora: string; guia_url: string } | undefined;
   if (!o?.shopify_gid || !o.guia) return false;
-  const q = await gqlTienda<{ order: { fulfillmentOrders: { nodes: { id: string; status: string }[] } } | null }>(storeId,
+  const q = await gqlTienda<{ order: { fulfillmentOrders: { nodes: { id: string; status: string }[] } } | null }>(storeId, o.shopify_shop,
     'query($id: ID!) { order(id: $id) { fulfillmentOrders(first: 10) { nodes { id status } } } }', { id: o.shopify_gid });
   if (q.error) { trazar(storeId, orderId, { etapa: 'despacho', nivel: 'warn', titulo: 'No se pudo leer el pedido en Shopify', detalle: q.error }); return false; }
   const abiertas = (q.data?.order?.fulfillmentOrders.nodes || []).filter((f) => ['OPEN', 'IN_PROGRESS', 'SCHEDULED'].includes(f.status));
   if (!abiertas.length) { db.prepare('UPDATE orders SET shopify_fulfilled = 1 WHERE id = ?').run(orderId); return true; } // ya estaba enviado
-  const r = await gqlTienda<{ fulfillmentCreate: { userErrors: { message: string }[] } }>(storeId,
+  const r = await gqlTienda<{ fulfillmentCreate: { userErrors: { message: string }[] } }>(storeId, o.shopify_shop,
     `mutation($f: FulfillmentInput!) { fulfillmentCreate(fulfillment: $f) { userErrors { message } } }`,
     { f: { lineItemsByFulfillmentOrder: abiertas.map((a) => ({ fulfillmentOrderId: a.id })), notifyCustomer: true, trackingInfo: { number: o.guia, company: o.transportadora || undefined, url: o.guia_url || undefined } } });
   const err = r.error || r.data?.fulfillmentCreate.userErrors.map((e) => e.message).join(' · ');
@@ -646,6 +648,11 @@ export function olvidarRevisionShopify(storeId: string): void { revisiones.delet
 function conectadaDesde(storeId: string, shop: string): number {
   const cfg = pj<Record<string, unknown>>((db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined)?.config || '', {});
   const fecha = (s: string) => Date.parse(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+  // Tienda adicional: cuenta desde que se agregó a esta tienda de DealFlow.
+  if (cfg.shop && String(cfg.shop) !== shop) {
+    const x = db.prepare('SELECT vinculada_at, instalada_at FROM shopify_tiendas WHERE shop = ?').get(shop) as { vinculada_at: string; instalada_at: string } | undefined;
+    return x ? fecha(x.vinculada_at || x.instalada_at) : 0;
+  }
   if (cfg.conectado_at) return fecha(String(cfg.conectado_at));
   const inst = (db.prepare('SELECT instalada_at FROM shopify_tiendas WHERE shop = ?').get(shop) as { instalada_at: string } | undefined)
     || (db.prepare("SELECT updated_at AS instalada_at FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { instalada_at: string } | undefined);
@@ -667,9 +674,25 @@ export async function traerPedidosRecientes(storeId: string, ultimaSemana = fals
 }
 
 async function traerPedidosRecientes0(storeId: string, ultimaSemana: boolean): Promise<{ nuevos: number; revisados: number; aviso: string } | { error: string }> {
-  const { credShopify, shopifyGQL } = await import('./shopify.js');
-  const cred = credShopify(storeId);
-  if (!cred) return { error: 'Conecta Shopify primero.' };
+  const { credsShopify } = await import('./shopify.js');
+  const creds = credsShopify(storeId);
+  if (!creds.length) return { error: 'Conecta Shopify primero.' };
+  if (creds.length === 1) return traerDeShop(storeId, creds[0], ultimaSemana);
+  // Varias tiendas Shopify: se revisa cada una y se suma; si una falla, se dice cuál.
+  let nuevos = 0, revisados = 0;
+  const avisosShop: string[] = [], errores: string[] = [];
+  for (const c of creds) {
+    const r = await traerDeShop(storeId, c, ultimaSemana).catch((e) => ({ error: `Error interno: ${e instanceof Error ? e.message : e}` }));
+    if ('error' in r) { errores.push(`${c.shop}: ${r.error}`); continue; }
+    nuevos += r.nuevos; revisados += r.revisados;
+    if (r.aviso) avisosShop.push(`${c.shop}: ${r.aviso}`);
+  }
+  if (errores.length === creds.length) return { error: errores.join(' · ') };
+  return { nuevos, revisados, aviso: [...errores.map((e) => `No se pudo revisar ${e}`), ...avisosShop].join(' · ') };
+}
+
+async function traerDeShop(storeId: string, cred: ShopifyCred, ultimaSemana: boolean): Promise<{ nuevos: number; revisados: number; aviso: string } | { error: string }> {
+  const { shopifyGQL } = await import('./shopify.js');
   const inst = conectadaDesde(storeId, cred.shop);
   const desde = new Date(Math.max(Date.now() - 7 * 86400_000, !ultimaSemana && inst ? inst - 3600_000 : 0));
   const q = `created_at:>='${desde.toISOString()}'`;
@@ -691,7 +714,7 @@ async function traerPedidosRecientes0(storeId: string, ultimaSemana: boolean): P
     const reciente = Date.now() - Date.parse(n.createdAt) < 24 * 3600_000;
     if (await importarPedido(storeId, cred.shop, aFormaWebhook(n), reciente)) nuevos++;
   }
-  if (nuevos) registrarLog(storeId, 'info', 'shopify', `${nuevos} pedido(s) de Shopify traídos por la API (el aviso automático de Shopify no había llegado).`);
+  if (nuevos) registrarLog(storeId, 'info', 'shopify', `${nuevos} pedido(s) de Shopify (${cred.shop}) traídos por la API (el aviso automático de Shopify no había llegado).`);
   return { nuevos, revisados: nodos.length, aviso };
 }
 
@@ -699,7 +722,8 @@ async function traerPedidosRecientes0(storeId: string, ultimaSemana: boolean): P
 async function revisarWebhook(storeId: string, shop: string): Promise<void> {
   const { credShopify } = await import('./shopify.js');
   const cred = credShopify(storeId);
-  if (!cred || cred.via !== 'app') return; // las conexiones manuales no tienen webhook: se revisan cada 5 min
+  if (!cred) return;
+  if (cred.via !== 'app' && cred.shop === shop) return; // las conexiones manuales no tienen webhook: se revisan cada 5 min
   const { asegurarWebhookPedidos, tokenVigente } = await import('./shopifyApp.js');
   const tk = await tokenVigente(shop);
   if (!tk) return;
@@ -711,9 +735,12 @@ let vueltasPedidos = 0;
 export function iniciarEnviosShopify(): void {
   const traer = async () => {
     const tiendas = db.prepare("SELECT store_id, shop FROM shopify_tiendas WHERE store_id IS NOT NULL AND store_id != '' AND desinstalada_at IS NULL").all() as { store_id: string; shop: string }[];
+    const revisadas = new Set<string>(); // una tienda de DealFlow con varias Shopify se revisa una sola vez
     for (const t of tiendas) {
       try {
         if (vueltasPedidos % 12 === 0) await revisarWebhook(t.store_id, t.shop); // cada hora
+        if (revisadas.has(t.store_id)) continue;
+        revisadas.add(t.store_id);
         await traerPedidosRecientes(t.store_id);
       } catch (e) { console.error('[shopify] trayendo pedidos', e); }
     }

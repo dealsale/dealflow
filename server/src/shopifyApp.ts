@@ -40,7 +40,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS shopify_tiendas (
 )`);
 // Tokens offline QUE VENCEN (requisito 3.1.2 de la App Store): el de acceso dura ~1 h y se
 // renueva con el refresh token (que rota en cada renovación).
-for (const col of ["refresh_token TEXT NOT NULL DEFAULT ''", 'token_exp INTEGER NOT NULL DEFAULT 0', 'refresh_exp INTEGER NOT NULL DEFAULT 0']) {
+// Varias tiendas Shopify en UNA tienda de DealFlow: la primera es la principal (queda en
+// store_integrations, de ahí salen los productos y el cobro del plan); las demás se marcan
+// «extra» y solo traen sus pedidos. Las tiendas que ya existían quedan con extra = 0 (sin cambios).
+for (const col of ["refresh_token TEXT NOT NULL DEFAULT ''", 'token_exp INTEGER NOT NULL DEFAULT 0', 'refresh_exp INTEGER NOT NULL DEFAULT 0', 'extra INTEGER NOT NULL DEFAULT 0', "nombre TEXT NOT NULL DEFAULT ''", "vinculada_at TEXT NOT NULL DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE shopify_tiendas ADD COLUMN ${col}`); } catch { /* ya existe */ }
 }
 db.exec(`CREATE TABLE IF NOT EXISTS shopify_pendientes (
@@ -234,19 +237,71 @@ function vincular(shop: string, storeId: string): { nombreDF: string } {
   // Una tienda Shopify solo puede estar en UNA tienda de DealFlow.
   for (const r of db.prepare("SELECT store_id, config FROM store_integrations WHERE tipo = 'shopify'").all() as { store_id: string; config: string }[]) {
     if (r.store_id !== storeId && String(pj<Record<string, string>>(r.config, {}).shop || '') === shop) {
-      db.prepare("DELETE FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").run(r.store_id);
+      quitarPrincipal(r.store_id);
     }
   }
+  const s = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(storeId) as { nombre: string } | undefined;
   const previo = pj<Record<string, string>>((db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined)?.config || '', {});
+  // Ya hay OTRA tienda Shopify como principal: esta entra como adicional (solo trae sus pedidos).
+  if (previo.shop && String(previo.shop) !== shop) {
+    db.prepare("UPDATE shopify_tiendas SET store_id = ?, extra = 1, vinculada_at = ?, codigo = '', codigo_exp = 0 WHERE shop = ?").run(storeId, new Date().toISOString(), shop);
+    db.prepare('DELETE FROM shopify_pendientes WHERE shop = ?').run(shop);
+    registrarLog(storeId, 'info', 'shopify', `Tienda Shopify ${shop} agregada como tienda adicional: sus pedidos también llegan aquí.`);
+    return { nombreDF: s?.nombre || '' };
+  }
   db.prepare(
     `INSERT INTO store_integrations (store_id, tipo, config, updated_at) VALUES (?, 'shopify', ?, datetime('now'))
      ON CONFLICT(store_id, tipo) DO UPDATE SET config = excluded.config, updated_at = datetime('now')`,
   ).run(storeId, JSON.stringify({ shop, token: t.token, via: 'app', nombre: previo.shop === shop ? previo.nombre || '' : '' }));
-  db.prepare("UPDATE shopify_tiendas SET store_id = ?, codigo = '', codigo_exp = 0 WHERE shop = ?").run(storeId, shop);
+  db.prepare("UPDATE shopify_tiendas SET store_id = ?, extra = 0, codigo = '', codigo_exp = 0 WHERE shop = ?").run(storeId, shop);
   db.prepare('DELETE FROM shopify_pendientes WHERE shop = ?').run(shop);
   registrarLog(storeId, 'info', 'shopify', `Tienda Shopify ${shop} conectada con la app de DealFlow.`);
-  const s = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(storeId) as { nombre: string } | undefined;
   return { nombreDF: s?.nombre || '' };
+}
+
+/** Tiendas Shopify adicionales de una tienda de DealFlow (instaladas con la app; sin la principal). */
+export function shopsExtra(storeId: string): { shop: string; nombre: string }[] {
+  return db.prepare("SELECT shop, nombre FROM shopify_tiendas WHERE store_id = ? AND extra = 1 AND desinstalada_at IS NULL AND token != '' ORDER BY vinculada_at, shop").all(storeId) as { shop: string; nombre: string }[];
+}
+
+/** ¿Esta tienda Shopify es una adicional (vigente) de esa tienda de DealFlow? */
+export function esShopExtra(storeId: string, shop: string): boolean {
+  return shopsExtra(storeId).some((x) => x.shop === shop);
+}
+
+/**
+ * Quita la tienda Shopify principal de una tienda de DealFlow. Si tenía adicionales, la más
+ * antigua pasa a ser la principal y conserva las opciones (confirmar, despachar, modo prueba).
+ */
+export function quitarPrincipal(storeId: string): void {
+  const fila = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined;
+  const cfg = pj<Record<string, unknown>>(fila?.config || '', {});
+  db.prepare("DELETE FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").run(storeId);
+  const sig = shopsExtra(storeId)[0];
+  if (!sig) return;
+  const t = db.prepare('SELECT token, vinculada_at FROM shopify_tiendas WHERE shop = ?').get(sig.shop) as { token: string; vinculada_at: string };
+  const opciones: Record<string, unknown> = {};
+  for (const k of ['confirmar', 'autoDespacho', 'modoPrueba']) if (cfg[k] !== undefined) opciones[k] = cfg[k];
+  db.prepare("INSERT INTO store_integrations (store_id, tipo, config, updated_at) VALUES (?, 'shopify', ?, datetime('now'))")
+    .run(storeId, JSON.stringify({ ...opciones, shop: sig.shop, token: t.token, via: 'app', nombre: sig.nombre, conectado_at: t.vinculada_at || new Date().toISOString() }));
+  db.prepare('UPDATE shopify_tiendas SET extra = 0 WHERE shop = ?').run(sig.shop);
+  registrarLog(storeId, 'info', 'shopify', `La tienda Shopify ${sig.shop} pasó a ser la principal.`);
+}
+
+/** Desde el panel: quita una tienda Shopify (adicional o principal) o, sin dominio, todas. */
+export function desconectarShop(storeId: string, shop: string): void {
+  if (!shop) {
+    db.prepare('UPDATE shopify_tiendas SET extra = 0, store_id = NULL WHERE store_id = ? AND extra = 1').run(storeId);
+    db.prepare("DELETE FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").run(storeId);
+    return;
+  }
+  if (esShopExtra(storeId, shop)) {
+    db.prepare('UPDATE shopify_tiendas SET extra = 0, store_id = NULL WHERE shop = ? AND store_id = ?').run(shop, storeId);
+    registrarLog(storeId, 'info', 'shopify', `Se quitó la tienda Shopify adicional ${shop}.`);
+    return;
+  }
+  const cfg = pj<Record<string, string>>((db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined)?.config || '', {});
+  if (String(cfg.shop || '') === shop) quitarPrincipal(storeId);
 }
 
 /** Guarda el nombre de la tienda Shopify en la integración (para mostrarlo en el panel). */
@@ -254,6 +309,7 @@ async function guardarNombre(shop: string, token: string, storeId: string): Prom
   const r = await gql<{ shop: { name: string } }>(shop, token, '{ shop { name } }');
   const nombre = r.data?.shop.name;
   if (!nombre) return;
+  db.prepare('UPDATE shopify_tiendas SET nombre = ? WHERE shop = ?').run(nombre, shop);
   const fila = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined;
   if (!fila) return;
   const cfg = pj<Record<string, string>>(fila.config, {});
@@ -304,6 +360,10 @@ async function abrirSesionBase(idToken: string): Promise<EstadoSesion | { error:
   if (fila!.store_id) {
     const integ = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(fila!.store_id) as { config: string } | undefined;
     if (integ && pj<Record<string, string>>(integ.config, {}).shop === shop) {
+      const s = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(fila!.store_id) as { nombre: string } | undefined;
+      return { shop, vinculada: true, tiendaDF: s?.nombre || '' };
+    }
+    if (integ && esShopExtra(fila!.store_id, shop)) {
       const s = db.prepare('SELECT nombre FROM stores WHERE id = ?').get(fila!.store_id) as { nombre: string } | undefined;
       return { shop, vinculada: true, tiendaDF: s?.nombre || '' };
     }
@@ -359,7 +419,7 @@ const TASA_COP_USD = () => Math.max(1000, Number(process.env.SHOPIFY_TASA_COP_US
 
 /** La tienda Shopify (instalada con la app) vinculada a esta tienda de DealFlow, o null. */
 export function shopDeTienda(storeId: string): string | null {
-  const f = db.prepare("SELECT shop FROM shopify_tiendas WHERE store_id = ? AND desinstalada_at IS NULL AND token != '' ORDER BY instalada_at DESC LIMIT 1").get(storeId) as { shop: string } | undefined;
+  const f = db.prepare("SELECT shop FROM shopify_tiendas WHERE store_id = ? AND extra = 0 AND desinstalada_at IS NULL AND token != '' ORDER BY instalada_at DESC LIMIT 1").get(storeId) as { shop: string } | undefined;
   return f?.shop || null;
 }
 /** Página de Shopify para elegir o cambiar el plan (Shopify App Pricing). */
@@ -491,9 +551,10 @@ export function procesarWebhook(topic: string, shop: string, id: string, body: R
   switch (topic) {
     case 'app/uninstalled': {
       db.prepare("UPDATE shopify_tiendas SET token = '', refresh_token = '', token_exp = 0, refresh_exp = 0, codigo = '', desinstalada_at = datetime('now') WHERE shop = ?").run(shop);
+      db.prepare('UPDATE shopify_tiendas SET extra = 0 WHERE shop = ?').run(shop);
       if (storeId) {
         const integ = db.prepare("SELECT config FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").get(storeId) as { config: string } | undefined;
-        if (integ && pj<Record<string, string>>(integ.config, {}).shop === shop) db.prepare("DELETE FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").run(storeId);
+        if (integ && pj<Record<string, string>>(integ.config, {}).shop === shop) quitarPrincipal(storeId);
         registrarLog(storeId, 'warn', 'shopify', `Se desinstaló la app DealFlow de la tienda Shopify ${shop}. La conexión quedó desactivada.`);
       }
       break;

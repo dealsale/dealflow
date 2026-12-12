@@ -161,46 +161,120 @@ export async function sendMetaText(storeId: string, to: string, texto: string): 
  * usuario, lista sus páginas (con token y el IG vinculado), suscribe nuestra app
  * a los webhooks de cada página y las guarda en la tienda.
  */
-export async function conectarPaginasMeta(storeId: string, acceso: AccesoMeta): Promise<{ ok: true; paginas: { nombre: string; conIg: boolean }[] } | { ok: false; error: string }> {
+export async function conectarPaginasMeta(storeId: string, acceso: AccesoMeta): Promise<{ ok: true; elegir: boolean; candidatas: PaginaCandidata[]; paginas: { nombre: string; conIg: boolean }[] } | { ok: false; error: string }> {
   try {
     // 1) acceso de la ventana de Facebook → token de usuario de larga duración.
     const t = await canjearAcceso(acceso);
     if ('error' in t) return { ok: false, error: t.error };
     const tok = { access_token: t.token };
     // 2) páginas del usuario (con token de página e IG vinculado).
-    const pagRes = await fetch(`${GRAPH}/me/accounts?fields=id,name,access_token,instagram_business_account&access_token=${encodeURIComponent(tok.access_token)}`);
+    const pagRes = await fetch(`${GRAPH}/me/accounts?fields=id,name,access_token,instagram_business_account&limit=100&access_token=${encodeURIComponent(tok.access_token)}`);
     const pag = (await pagRes.json()) as { data?: { id: string; name: string; access_token: string; instagram_business_account?: { id: string } }[]; error?: { message?: string } };
     if (!pag.data?.length) return { ok: false, error: pag.error?.message || 'No encontramos páginas para conectar. Revisa los permisos.' };
-    const paginas: PaginaConectada[] = [];
-    for (const p of pag.data) {
-      // 3) suscribir nuestra app a los webhooks de la página.
-      // Con «feed» llegan también los comentarios; si la app aún no tiene ese permiso, solo mensajes.
-      let errSub = '';
-      for (const campos of [SUSCRIPCION, SUSCRIPCION_MENSAJES]) {
-        try {
-          const sr = await fetch(`${GRAPH}/${p.id}/subscribed_apps?access_token=${encodeURIComponent(p.access_token)}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscribed_fields: campos }),
-          });
-          const sb = (await sr.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string } };
-          if (sb.success) { errSub = ''; if (campos === SUSCRIPCION_MENSAJES) registrarLog(storeId, 'warn', 'meta', `La página ${p.name} recibe mensajes, pero no comentarios: a la app de Meta le falta el permiso para el campo «feed».`); break; }
-          errSub = sb.error?.message || 'sin detalle';
-        } catch { errSub = 'no pudimos hablar con Meta'; break; }
-      }
-      if (errSub) registrarLog(storeId, 'warn', 'meta', `La página ${p.name} se conectó, pero Meta no aceptó suscribirla a los mensajes: ${errSub}.`);
-      paginas.push({ pageId: p.id, nombre: p.name, token: p.access_token, igId: p.instagram_business_account?.id });
+    const todas: PaginaConectada[] = pag.data.map((p) => ({ pageId: p.id, nombre: p.name, token: p.access_token, igId: p.instagram_business_account?.id }));
+    // Una sola página: se conecta de una. Varias: la tienda elige cuáles (quedan esperando 30 min).
+    pendientes.set(storeId, { exp: Date.now() + 30 * 60_000, paginas: todas });
+    if (todas.length === 1) {
+      const r = await elegirPaginasMeta(storeId, [todas[0].pageId]);
+      if (!r.ok) return r;
+      return { ok: true, elegir: false, candidatas: [], paginas: r.paginas };
     }
-    guardarPaginas(storeId, paginas);
-    registrarLog(storeId, 'info', 'meta', `Conectadas ${paginas.length} página(s) de Meta (Messenger/Instagram).`);
-    return { ok: true, paginas: paginas.map((p) => ({ nombre: p.nombre, conIg: !!p.igId })) };
+    return { ok: true, elegir: true, candidatas: candidatasDe(storeId), paginas: [] };
   } catch {
     return { ok: false, error: 'No pudimos completar la conexión con Meta.' };
   }
 }
 
+/** Una página que la tienda puede elegir tras entrar con Facebook. */
+export interface PaginaCandidata { pageId: string; nombre: string; conIg: boolean; conectada: boolean; enOtraTienda: boolean }
+// Páginas que devolvió Facebook y aún no se han elegido (en memoria: si el servidor reinicia, se vuelve a entrar con Facebook).
+const pendientes = new Map<string, { exp: number; paginas: PaginaConectada[] }>();
+
+/** Tiendas (distintas a esta) que ya tienen conectada esa página. */
+function otrasTiendasCon(pageId: string, storeId: string): string[] {
+  const rows = db.prepare("SELECT store_id, config FROM store_integrations WHERE tipo = 'meta_paginas' AND store_id != ?").all(storeId) as { store_id: string; config: string }[];
+  return rows.filter((r) => (pj<{ paginas: PaginaConectada[] }>(r.config, { paginas: [] }).paginas || []).some((p) => p.pageId === pageId)).map((r) => r.store_id);
+}
+
+/** Las páginas que se pueden elegir ahora (las de la última entrada con Facebook), o [] si ya venció. */
+export function candidatasDe(storeId: string): PaginaCandidata[] {
+  const p = pendientes.get(storeId);
+  if (!p || p.exp < Date.now()) { pendientes.delete(storeId); return []; }
+  const ya = new Set(paginasDeTienda(storeId).map((x) => x.pageId));
+  return p.paginas.map((x) => ({ pageId: x.pageId, nombre: x.nombre, conIg: !!x.igId, conectada: ya.has(x.pageId), enOtraTienda: otrasTiendasCon(x.pageId, storeId).length > 0 }));
+}
+
+/** Suscribe DealFlow a los avisos (mensajes y comentarios) de una página. */
+async function suscribirPagina(storeId: string, p: PaginaConectada): Promise<void> {
+  // Con «feed» llegan también los comentarios; si la app aún no tiene ese permiso, solo mensajes.
+  let errSub = '';
+  for (const campos of [SUSCRIPCION, SUSCRIPCION_MENSAJES]) {
+    try {
+      const sr = await fetch(`${GRAPH}/${p.pageId}/subscribed_apps?access_token=${encodeURIComponent(p.token)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscribed_fields: campos }),
+      });
+      const sb = (await sr.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string } };
+      if (sb.success) { errSub = ''; if (campos === SUSCRIPCION_MENSAJES) registrarLog(storeId, 'warn', 'meta', `La página ${p.nombre} recibe mensajes, pero no comentarios: a la app de Meta le falta el permiso para el campo «feed».`); break; }
+      errSub = sb.error?.message || 'sin detalle';
+    } catch { errSub = 'no pudimos hablar con Meta'; break; }
+  }
+  if (errSub) registrarLog(storeId, 'warn', 'meta', `La página ${p.nombre} se conectó, pero Meta no aceptó suscribirla a los mensajes: ${errSub}.`);
+}
+
+/** Deja de recibir los avisos de una página que ya no está en ninguna tienda (mejor esfuerzo). */
+async function soltarPagina(p: PaginaConectada): Promise<void> {
+  if (otrasTiendasCon(p.pageId, '').length) return; // otra tienda la sigue usando
+  try { await fetch(`${GRAPH}/${p.pageId}/subscribed_apps?access_token=${encodeURIComponent(p.token)}`, { method: 'DELETE', signal: AbortSignal.timeout(15_000) }); } catch { /* si falla, solo llegan avisos que se ignoran */ }
+}
+
+/**
+ * Conecta SOLO las páginas elegidas. Las que la tienda ya tenía y no se marcaron se quitan (si
+ * venían en la lista de Facebook); las de otra cuenta de Facebook se respetan. Una página solo
+ * puede estar en UNA tienda de DealFlow: si estaba en otra, sale de allá para que sus mensajes
+ * no lleguen a la tienda equivocada.
+ */
+export async function elegirPaginasMeta(storeId: string, pageIds: string[]): Promise<{ ok: true; paginas: { nombre: string; conIg: boolean }[] } | { ok: false; error: string }> {
+  const p = pendientes.get(storeId);
+  if (!p || p.exp < Date.now()) { pendientes.delete(storeId); return { ok: false, error: 'Pasó mucho tiempo: vuelve a darle «Conectar con Facebook».' }; }
+  const elegidas = p.paginas.filter((x) => pageIds.includes(x.pageId));
+  if (!elegidas.length) return { ok: false, error: 'Elige al menos una página.' };
+  const enLista = new Set(p.paginas.map((x) => x.pageId));
+  const antes = paginasDeTienda(storeId);
+  const deOtraCuenta = antes.filter((x) => !enLista.has(x.pageId));
+  const quitadas = antes.filter((x) => enLista.has(x.pageId) && !pageIds.includes(x.pageId));
+  for (const e of elegidas) {
+    for (const otra of otrasTiendasCon(e.pageId, storeId)) {
+      guardarPaginas(otra, paginasDeTienda(otra).filter((x) => x.pageId !== e.pageId));
+      registrarLog(otra, 'warn', 'meta', `La página ${e.nombre} se conectó en otra tienda de DealFlow: sus mensajes ya no llegan aquí.`);
+    }
+    await suscribirPagina(storeId, e);
+  }
+  guardarPaginas(storeId, [...deOtraCuenta, ...elegidas]);
+  for (const q of quitadas) await soltarPagina(q);
+  pendientes.delete(storeId);
+  registrarLog(storeId, 'info', 'meta', `Conectadas ${elegidas.length} página(s) de Meta (Messenger/Instagram): ${elegidas.map((x) => x.nombre).join(', ')}.`);
+  return { ok: true, paginas: elegidas.map((x) => ({ nombre: x.nombre, conIg: !!x.igId })) };
+}
+
+/** Quita UNA página de la tienda (sus chats se quedan; solo dejan de entrar mensajes nuevos). */
+export async function quitarPaginaMeta(storeId: string, pageId: string): Promise<boolean> {
+  const antes = paginasDeTienda(storeId);
+  const p = antes.find((x) => x.pageId === pageId);
+  if (!p) return false;
+  guardarPaginas(storeId, antes.filter((x) => x.pageId !== pageId));
+  await soltarPagina(p);
+  registrarLog(storeId, 'info', 'meta', `Se quitó la página ${p.nombre} de Messenger/Instagram.`);
+  return true;
+}
+
 /** ¿Qué canales de Meta tiene conectados la tienda? (para la UI). */
-export function metaConectado(storeId: string): { messenger: boolean; instagram: boolean; paginas: string[] } {
+export function metaConectado(storeId: string): { messenger: boolean; instagram: boolean; paginas: string[]; detalle: { pageId: string; nombre: string; conIg: boolean }[]; candidatas: PaginaCandidata[] } {
   const paginas = paginasDeTienda(storeId);
-  return { messenger: paginas.length > 0, instagram: paginas.some((p) => !!p.igId), paginas: paginas.map((p) => p.nombre) };
+  return {
+    messenger: paginas.length > 0, instagram: paginas.some((p) => !!p.igId), paginas: paginas.map((p) => p.nombre),
+    detalle: paginas.map((p) => ({ pageId: p.pageId, nombre: p.nombre, conIg: !!p.igId })),
+    candidatas: candidatasDe(storeId),
+  };
 }
 
 const SUSCRIPCION = 'messages,messaging_postbacks,messaging_referrals,message_reactions,feed';

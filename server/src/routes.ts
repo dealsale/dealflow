@@ -420,7 +420,7 @@ api.get('/state', requireAuth, requireStore, async (req, res) => {
   const novTienda = novedadesPorPedido(sid);
   const orders = (db.prepare('SELECT * FROM orders WHERE store_id = ? ORDER BY numero DESC').all(sid) as Record<string, unknown>[]).map((o) => ({
     id: 'DF-' + o.numero, rowId: o.id, cliente: o.cliente, ciudad: o.ciudad, departamento: o.departamento || '', effiRemision: o.effi_remision || '', origen: o.origen || '', landingId: o.landing_id || '', landingNombre: o.landing_id ? nombreLanding(sid, String(o.landing_id)) : '', leadId: o.lead_id || '', guiaAviso: o.guia_aviso ? pj(String(o.guia_aviso), null) : null, tel: o.tel, direccion: o.direccion, cambioCliente: o.cambio_cliente ? pj(String(o.cambio_cliente), null) : null,
-    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
+    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, shopifyShop: String(o.shopify_shop || ''), envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
     items: itemsTienda.get(o.id as string) || [], novedad: novTienda.get(o.id as string) || null,
   }));
   // Resumen (sin todos los mensajes de cada chat): la carga inicial del panel no
@@ -658,7 +658,7 @@ api.get('/orders', requireAuth, requireStore, (req, res) => {
   const novs = novedadesPorPedido(sid);
   const orders = (db.prepare(`SELECT * FROM orders WHERE store_id = ? ${parcial ? 'AND v > ?' : ''} ORDER BY numero DESC`).all(...(parcial ? [sid, desde] : [sid])) as Record<string, unknown>[]).map((o) => ({
     id: 'DF-' + o.numero, rowId: o.id, cliente: o.cliente, ciudad: o.ciudad, departamento: o.departamento || '', effiRemision: o.effi_remision || '', origen: o.origen || '', landingId: o.landing_id || '', landingNombre: o.landing_id ? nombreLanding(sid, String(o.landing_id)) : '', leadId: o.lead_id || '', guiaAviso: o.guia_aviso ? pj(String(o.guia_aviso), null) : null, tel: o.tel, direccion: o.direccion, cambioCliente: o.cambio_cliente ? pj(String(o.cambio_cliente), null) : null,
-    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
+    estado: o.estado, transportadora: o.transportadora, guia: o.guia || undefined, wooId: o.woo_id || '', dropiOrderId: o.dropi_order_id || '', skydropxEnvio: o.skydropx_envio || '', bodegaId: o.bodega_id || '', guiaProveedor: pj(String(o.guia_proveedor || ''), null), guiaUrl: o.guia_url || '', guiaImg: o.guia_img || '', effiGuiaCreada: !!o.effi_guia, effiGuiaTx: o.effi_guia ? String(pj<Record<string, unknown>>(String(o.effi_guia), {}).id_transaccion || '') : '', despachoProveedor: o.despacho_proveedor || '', estadoWoo: o.estado_woo || '', effiDevolucion: o.effi_devolucion || '', confirmacion: o.confirmacion || '', confirmacionError: o.confirmacion_error || '', shopifyEnviado: !!o.shopify_fulfilled, shopifyShop: String(o.shopify_shop || ''), envio: o.envio, nota: o.nota, total: o.total, createdAt: o.created_at, barrio: o.barrio || '', pago: o.pago || '', domicilio: Number(o.domicilio) || 0, entrega: o.entrega || '',
     items: items.get(o.id as string) || [], novedad: novs.get(o.id as string) || null,
   }));
   res.json({ orders, v, total, parcial });
@@ -1723,6 +1723,8 @@ api.get('/shopify/estado', requireAuth, requireStore, async (req, res) => {
     metodo: cfg.via === 'app' ? 'app' : cfg.token ? 'token' : cfg.clientId ? 'cc' : '',
     revision: conectado ? ultimaRevisionShopify(sid) : null,
     appDisponible: sa.appDisponible(),
+    // Todas las tiendas Shopify de esta tienda de DealFlow: la principal y las adicionales.
+    tiendas: conectado ? [{ shop: String(cfg.shop || ''), nombre: String(cfg.nombre || ''), principal: true }, ...sa.shopsExtra(sid).map((x) => ({ shop: x.shop, nombre: x.nombre, principal: false }))] : [],
   });
 });
 
@@ -1811,8 +1813,9 @@ api.post('/shopify/conectar', requireAuth, requireStore, requireOwner, async (re
   res.json({ ok: true, nombre: prueba.nombre, shop, revision: r });
 });
 
+// Sin «shop» se desconectan todas; con «shop», solo esa (si era la principal, la siguiente toma su lugar).
 api.post('/shopify/desconectar', requireAuth, requireStore, requireOwner, (req, res) => {
-  db.prepare("DELETE FROM store_integrations WHERE store_id = ? AND tipo = 'shopify'").run(req.user!.storeId!);
+  sa.desconectarShop(req.user!.storeId!, String(req.body?.shop || '').trim().toLowerCase());
   res.json({ ok: true });
 });
 
@@ -3078,10 +3081,36 @@ api.post('/ads/seleccionar', requireAuth, requireStore, requireOwner, async (req
   const r = guardarSeleccion(req.user!.storeId!, {
     adAccountId: String(b.adAccountId || ''), adAccountNombre: String(b.adAccountNombre || ''), moneda: String(b.moneda || ''),
     pageId: String(b.pageId || ''), pageNombre: String(b.pageNombre || ''),
+    extras: Array.isArray(b.extras) ? b.extras.map((e: Record<string, unknown>) => ({ id: String(e?.id || ''), nombre: String(e?.nombre || ''), moneda: String(e?.moneda || '') })) : undefined,
   });
   if (r.error) return res.status(400).json({ error: r.error });
   // Recién conectada: trae de una vez los últimos 30 días de gasto y resultados.
   void import('./metaInsights.js').then((m) => m.sincronizarInsights(req.user!.storeId!, 30)).catch(() => {});
+  res.json({ ads: estadoCuenta(req.user!.storeId!) });
+});
+
+// Más de una cuenta publicitaria (de la misma cuenta de Meta): cuáles se pueden agregar.
+api.get('/ads/cuentas/disponibles', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const { cuentasDisponibles } = await import('./metaAds.js');
+  const r = await cuentasDisponibles(req.user!.storeId!);
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.json({ cuentas: r.cuentas });
+});
+// Guarda la lista de cuentas adicionales (su gasto y resultados entran a las estadísticas).
+api.post('/ads/cuentas/extras', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const { guardarExtras, estadoCuenta } = await import('./metaAds.js');
+  const sid = req.user!.storeId!;
+  if (!estadoCuenta(sid).conectada) return res.status(400).json({ error: 'Conecta primero tu Administrador de anuncios.' });
+  const lista = Array.isArray(req.body?.extras) ? req.body.extras : [];
+  guardarExtras(sid, lista.map((e: Record<string, unknown>) => ({ id: String(e?.id || ''), nombre: String(e?.nombre || ''), moneda: String(e?.moneda || '') })));
+  void import('./metaInsights.js').then((m) => m.sincronizarInsights(sid, 30)).catch(() => {});
+  res.json({ ads: estadoCuenta(sid) });
+});
+// Cambia cuál es la cuenta principal (donde se crean y administran las campañas).
+api.post('/ads/cuentas/principal', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const { usarComoPrincipal, estadoCuenta } = await import('./metaAds.js');
+  const r = usarComoPrincipal(req.user!.storeId!, String(req.body?.id || ''));
+  if (r.error) return res.status(400).json({ error: r.error });
   res.json({ ads: estadoCuenta(req.user!.storeId!) });
 });
 
@@ -4309,7 +4338,23 @@ api.post('/meta/conectar', requireAuth, requireStore, requireOwner, async (req, 
   if (!code && !accessToken) return res.status(400).json({ error: 'Falta la autorización de Meta.' });
   const r = await conectarPaginasMeta(req.user!.storeId!, { code: code ? String(code) : undefined, accessToken: accessToken ? String(accessToken) : undefined });
   if (!r.ok) return res.status(400).json({ error: r.error });
+  // Con varias páginas en la cuenta de Facebook, la tienda elige cuáles conectar (elegir = true).
+  res.json({ ok: true, paginas: r.paginas, elegir: r.elegir, candidatas: r.candidatas });
+});
+// Conecta solo las páginas marcadas (después de entrar con Facebook).
+api.post('/meta/paginas/elegir', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const { elegirPaginasMeta } = await import('./meta.js');
+  const ids = (Array.isArray(req.body?.pageIds) ? req.body.pageIds : []).map(String).slice(0, 100);
+  const r = await elegirPaginasMeta(req.user!.storeId!, ids);
+  if (!r.ok) return res.status(400).json({ error: r.error });
   res.json({ ok: true, paginas: r.paginas });
+});
+// Quita una sola página de Messenger/Instagram.
+api.delete('/meta/paginas/:pageId', requireAuth, requireStore, requireOwner, async (req, res) => {
+  const { quitarPaginaMeta } = await import('./meta.js');
+  const ok = await quitarPaginaMeta(req.user!.storeId!, String(req.params.pageId));
+  if (!ok) return res.status(404).json({ error: 'Esa página no está conectada.' });
+  res.json({ ok: true });
 });
 
 // Diagnóstico de Messenger/Instagram: suscripción de cada página y último aviso de Meta.

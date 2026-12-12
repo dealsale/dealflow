@@ -1250,7 +1250,7 @@ export function OrderDetailPanel({ df }: { df: DealFlowState }) {
           </div>
 
           {sel.cambioCliente && <CambioCliente sel={sel} onListo={() => void df.recargarPedidos()} />}
-          {!!sel.tel && (!!sel.confirmacion || sel.estado === 'Nuevo') && <ConfirmacionShopify sel={sel} />}
+          {!!sel.tel && (!!sel.confirmacion || sel.estado === 'Nuevo') && <ConfirmacionShopify sel={sel} tiendas={df.shopifyTiendas} />}
 
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--df-text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 8 }}>Datos de envío</div>
           <div style={{ background: 'var(--df-bg)', border: '1px solid var(--df-border)', borderRadius: 10, padding: 14, marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -1414,7 +1414,7 @@ function RegistroPedido({ rowId }: { rowId: string }) {
 }
 
 /** Estado de la confirmación del pedido por WhatsApp (resumen + Sí / No) y reenvío. */
-function ConfirmacionShopify({ sel }: { sel: DecoratedOrder }) {
+function ConfirmacionShopify({ sel, tiendas }: { sel: DecoratedOrder; tiendas: { shop: string; nombre: string }[] }) {
   const [msg, setMsg] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [enviada, setEnviada] = useState(false);
@@ -1443,6 +1443,7 @@ function ConfirmacionShopify({ sel }: { sel: DecoratedOrder }) {
         {c !== 'si' && <button onClick={() => void reenviar()} disabled={enviando} style={{ background: 'var(--df-surface)', border: '1px solid var(--df-border)', borderRadius: 8, padding: '6px 11px', fontFamily: 'inherit', fontWeight: 600, fontSize: 12, cursor: 'pointer', color: 'var(--df-text-body)', opacity: enviando ? 0.6 : 1 }}>{enviando ? 'Enviando…' : c ? 'Reenviar confirmación' : 'Pedir confirmación'}</button>}
       </div>
       {c === 'fallo' && sel.confirmacionError && !msg && <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.45 }}>{sel.confirmacionError}</div>}
+      {sel.shopifyShop && tiendas.length > 1 && <div style={{ fontSize: 12, color: 'var(--df-text-muted)' }}><LogoMarca marca="shopify" size={14} style={{ marginRight: 5, verticalAlign: '-0.18em' }} />Pedido de la tienda Shopify <b>{tiendas.find((t) => t.shop === sel.shopifyShop)?.nombre || sel.shopifyShop.replace('.myshopify.com', '')}</b>.</div>}
       {sel.shopifyEnviado && <div style={{ fontSize: 12, color: 'var(--df-text-muted)' }}><LogoMarca marca="shopify" size={14} style={{ marginRight: 5, verticalAlign: '-0.18em' }} />Marcado como enviado en Shopify con su guía.</div>}
       {msg && <div style={{ fontSize: 12, color: msg.startsWith('✓') ? 'var(--df-success)' : 'var(--df-danger)' }}>{msg}</div>}
     </div>

@@ -81,9 +81,28 @@ export function accionMeta(lista: { action_type: string; value: string }[] | und
 export async function sincronizarInsights(storeId: string, dias = 3): Promise<{ ok: true; filas: number } | { error: string }> {
   const c = cuentaDe(storeId);
   if (!c?.conectada || !c.access_token || !c.ad_account_id) return { error: 'Conecta tu Administrador de anuncios en Marketing.' };
+  // Primero la cuenta principal; después las adicionales (mismo acceso). Si una adicional falla,
+  // lo de las demás queda guardado y el error dice cuál fue.
+  const principal = await sincronizarCuenta(storeId, c, c.ad_account_id, dias);
+  if ('error' in principal) return principal;
+  let filas = principal.filas;
+  const extras = db.prepare('SELECT ad_account_id, nombre FROM ads_cuentas_extra WHERE store_id = ?').all(storeId) as { ad_account_id: string; nombre: string }[];
+  const sinAct = (id: string) => id.replace(/^act_/, '');
+  const fallos: string[] = [];
+  for (const e of extras) {
+    if (sinAct(e.ad_account_id) === sinAct(c.ad_account_id)) continue;
+    const r = await sincronizarCuenta(storeId, c, e.ad_account_id, dias);
+    if ('error' in r) fallos.push(`${e.nombre || e.ad_account_id}: ${r.error}`); else filas += r.filas;
+  }
+  db.prepare("UPDATE ads_sync SET filas = ?, error = ? WHERE store_id = ?").run(filas, fallos.join(' · '), storeId);
+  return { ok: true, filas };
+}
+
+/** Trae los insights de UNA cuenta publicitaria de la tienda. */
+async function sincronizarCuenta(storeId: string, c: Cuenta, adAccountId: string, dias: number): Promise<{ ok: true; filas: number } | { error: string }> {
   const hasta = hoyBogota();
   const desde = restarDias(hasta, Math.min(90, Math.max(1, dias)) - 1);
-  const act = c.ad_account_id.startsWith('act_') ? c.ad_account_id : `act_${c.ad_account_id}`;
+  const act = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
   const params = new URLSearchParams({
     level: 'ad',
     time_increment: '1',

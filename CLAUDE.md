@@ -45,11 +45,14 @@ DealFlow es una plataforma SaaS para tiendas online y dropshippers en Colombia: 
 - **Créditos**: solo el superadmin los da o quita. Días de plan: hoy los ajustan admin y superadmin con motivo e historial (pendiente de confirmar con el dueño si vuelve a ser solo superadmin).
 - **Remarketing**: por defecto se excluye a quien ya compró (pedido no cancelado ni devuelto).
 - **Shopify**: un pedido eliminado en DealFlow no se vuelve a importar (`shopify_descartados`).
+- **Varias tiendas Shopify en una tienda de DealFlow**: la primera es la principal (de ahí salen productos, opciones y el cobro del plan); las demás (`shopify_tiendas.extra = 1`) solo traen pedidos. Cada pedido guarda de qué Shopify vino (`orders.shopify_shop`) y se actualiza en esa misma. Una Shopify solo puede estar en una tienda de DealFlow.
+- **Páginas de Meta**: tras entrar con Facebook la tienda elige qué páginas conectar (si solo hay una, se conecta sola). Una página solo puede estar en una tienda de DealFlow: elegirla en otra la saca de la primera.
+- **Cuentas publicitarias**: una principal (`ads_cuentas`: campañas nuevas, alertas, administrador de anuncios) y adicionales del mismo Facebook (`ads_cuentas_extra`), de las que solo se trae gasto y resultados.
 - **Plantillas retiradas**: `pedido_en_oficina` y `pedido_en_oficina_v2` (rechazadas por Meta); se usa `pedido_en_oficina_v3`. Para retirar otra, agrégala a `PLANTILLAS_RETIRADAS` en `metaTemplates.ts`.
 
 ## Pruebas automáticas
 
-- `cd server && npm test` corre las pruebas de `server/pruebas/*.test.ts` (anti-baneo, aviso de la guía, toma del pedido, asistente, avisos de estado y silencio nocturno, remarketing, despacho con Dropi y Effi, restaurantes). Tardan unos segundos.
+- `cd server && npm test` corre las pruebas de `server/pruebas/*.test.ts` (anti-baneo, aviso de la guía, toma del pedido, asistente, avisos de estado y silencio nocturno, remarketing, despacho con Dropi y Effi, restaurantes, varias tiendas Shopify, selección de páginas de Meta y varias cuentas publicitarias). Tardan unos segundos.
 - Son seguras: cada corrida usa una base nueva y vacía en una carpeta temporal y un Meta de mentira que solo anota lo que se enviaría (`pruebas/entorno.ts`); cualquier otra salida a internet se bloquea. Para probar reglas que dependen de la hora se usa `ponerHora(h)` (hora de Colombia) y para simular a Dropi, `dropiResponde(...)`.
 - **No se publica con una prueba en rojo.** Si falla, o el cambio rompió una regla (se arregla el cambio) o la regla cambió a propósito (se confirma con el dueño y se actualiza la prueba).
 - Al tocar una regla de negocio o arreglar un error de producción, agrega o ajusta su prueba. Los datos se arman con las ayudas de `pruebas/ayudas.ts` (tienda, chat, mensajes, pedido, plantilla aprobada).

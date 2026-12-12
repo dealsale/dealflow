@@ -51,6 +51,26 @@ export function credShopify(storeId: string): ShopifyCred | null {
   return { shop, token, clientId, clientSecret, via: String(cfg.via || '') };
 }
 
+/**
+ * Credenciales para UNA tienda Shopify concreta de la tienda de DealFlow: la principal, o una
+ * adicional instalada con la app. Sin dominio (pedidos viejos) se usa la principal.
+ */
+export function credShopifyDe(storeId: string, shop: string): ShopifyCred | null {
+  const principal = credShopify(storeId);
+  const s = normalizarShop(shop || '');
+  if (!s || principal?.shop === s) return principal;
+  const extra = db.prepare("SELECT 1 FROM shopify_tiendas WHERE shop = ? AND store_id = ? AND extra = 1 AND desinstalada_at IS NULL AND token != ''").get(s, storeId);
+  return extra ? { shop: s, via: 'app' } : null;
+}
+
+/** Todas las tiendas Shopify de la tienda de DealFlow (la principal primero). */
+export function credsShopify(storeId: string): ShopifyCred[] {
+  const principal = credShopify(storeId);
+  if (!principal) return [];
+  const extras = db.prepare("SELECT shop FROM shopify_tiendas WHERE store_id = ? AND extra = 1 AND desinstalada_at IS NULL AND token != '' ORDER BY vinculada_at, shop").all(storeId) as { shop: string }[];
+  return [principal, ...extras.filter((e) => e.shop !== principal.shop).map((e) => ({ shop: e.shop, via: 'app' }))];
+}
+
 // Cache en memoria de tokens obtenidos por client credentials: "shop:clientId" → {token, exp(ms)}.
 const ccgCache = new Map<string, { token: string; exp: number }>();
 

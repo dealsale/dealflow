@@ -420,6 +420,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS ads_cuentas (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
 
+// Cuentas publicitarias ADICIONALES de la tienda (misma cuenta de Meta, mismo acceso que la
+// principal de ads_cuentas). Se crea aquí porque la sincronización de anuncios la consulta al arrancar.
+db.exec(`CREATE TABLE IF NOT EXISTS ads_cuentas_extra (
+  store_id TEXT NOT NULL, ad_account_id TEXT NOT NULL, nombre TEXT NOT NULL DEFAULT '', moneda TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (store_id, ad_account_id))`);
+
 // Catálogo: producto físico o servicio. Y de qué plantilla vino (para desinstalar).
 addColumn('products', "tipo TEXT NOT NULL DEFAULT 'producto'"); // producto | servicio
 addColumn('products', "duracion TEXT NOT NULL DEFAULT ''"); // solo servicios (ej: "30 min")

@@ -17,6 +17,7 @@ import { canjearAcceso, type AccesoMeta } from './metaToken.js';
 
 const GRAPH = process.env.GRAPH_URL || 'https://graph.facebook.com/v20.0';
 
+export interface CuentaExtra { id: string; nombre: string; moneda: string }
 export interface CuentaAds {
   conectada: boolean;
   adAccountId: string;
@@ -24,6 +25,55 @@ export interface CuentaAds {
   pageId: string;
   pageNombre: string;
   moneda: string;
+  /** Otras cuentas publicitarias de la misma cuenta de Meta: su gasto y resultados también se traen. */
+  extras: CuentaExtra[];
+}
+
+// Cuentas publicitarias ADICIONALES de la tienda (tabla ads_cuentas_extra, creada en db.ts): misma
+// cuenta de Meta y mismo acceso. La de ads_cuentas es la principal: ahí se crean y administran las
+// campañas; de las adicionales se traen el gasto y los resultados para las estadísticas.
+
+const sinAct = (id: string) => String(id || '').replace(/^act_/, '');
+/** Cuentas adicionales de la tienda (nunca incluye la principal). */
+export function cuentasExtra(storeId: string): CuentaExtra[] {
+  const principal = sinAct(filaDe(storeId)?.ad_account_id || '');
+  return (db.prepare('SELECT ad_account_id AS id, nombre, moneda FROM ads_cuentas_extra WHERE store_id = ? ORDER BY nombre').all(storeId) as CuentaExtra[])
+    .filter((c) => sinAct(c.id) !== principal);
+}
+/** Reemplaza las cuentas adicionales. Al cambiar, la próxima sincronización trae 30 días de todas. */
+export function guardarExtras(storeId: string, extras: CuentaExtra[]): void {
+  const principal = sinAct(filaDe(storeId)?.ad_account_id || '');
+  const limpias = new Map<string, CuentaExtra>();
+  for (const e of extras) {
+    const id = String(e.id || '').trim();
+    if (!/^(act_)?\d+$/.test(id) || sinAct(id) === principal) continue;
+    limpias.set(sinAct(id), { id, nombre: String(e.nombre || id).slice(0, 120), moneda: String(e.moneda || '').slice(0, 8) });
+  }
+  db.transaction(() => {
+    db.prepare('DELETE FROM ads_cuentas_extra WHERE store_id = ?').run(storeId);
+    const ins = db.prepare('INSERT INTO ads_cuentas_extra (store_id, ad_account_id, nombre, moneda) VALUES (?,?,?,?)');
+    for (const e of [...limpias.values()].slice(0, 20)) ins.run(storeId, e.id, e.nombre, e.moneda);
+  })();
+  try { db.prepare('UPDATE ads_sync SET version = 0 WHERE store_id = ?').run(storeId); } catch { /* la tabla la crea metaInsights */ }
+}
+/** Pasa una cuenta adicional a ser la principal (la anterior principal queda como adicional). */
+export function usarComoPrincipal(storeId: string, adAccountId: string): { ok?: true; error?: string } {
+  const f = filaDe(storeId);
+  const nueva = cuentasExtra(storeId).find((c) => sinAct(c.id) === sinAct(adAccountId));
+  if (!f?.conectada || !nueva) return { error: 'Esa cuenta publicitaria no está en tu lista.' };
+  const resto = cuentasExtra(storeId).filter((c) => sinAct(c.id) !== sinAct(adAccountId));
+  const anterior: CuentaExtra = { id: f.ad_account_id, nombre: f.ad_account_nombre, moneda: f.moneda };
+  db.prepare('UPDATE ads_cuentas SET ad_account_id = ?, ad_account_nombre = ?, moneda = ? WHERE store_id = ?').run(nueva.id, nueva.nombre, nueva.moneda, storeId);
+  guardarExtras(storeId, [...resto, anterior]);
+  return { ok: true };
+}
+/** Cuentas publicitarias que la tienda puede agregar (con el acceso ya guardado, sin volver a entrar). */
+export async function cuentasDisponibles(storeId: string): Promise<{ cuentas?: CuentaExtra[]; error?: string }> {
+  const f = filaDe(storeId);
+  if (!f?.access_token) return { error: 'Vuelve a conectar con Facebook.' };
+  const r = await graph<{ data?: { id?: string; name?: string; currency?: string }[] }>(`${GRAPH}/me/adaccounts?fields=name,currency,account_status&limit=100`, { headers: { Authorization: `Bearer ${f.access_token}` } });
+  if (!r.ok) return { error: r.body.error?.message || 'No pudimos leer tus cuentas publicitarias. Vuelve a conectar con Facebook.' };
+  return { cuentas: (r.body.data || []).map((c) => ({ id: String(c.id || ''), nombre: String(c.name || c.id || ''), moneda: String(c.currency || '') })).filter((c) => c.id) };
 }
 
 interface Fila {
@@ -49,11 +99,13 @@ export function estadoCuenta(storeId: string): CuentaAds {
     pageId: f?.page_id || '',
     pageNombre: f?.page_nombre || '',
     moneda: f?.moneda || '',
+    extras: f?.conectada ? cuentasExtra(storeId) : [],
   };
 }
 
 export function desconectar(storeId: string): void {
   db.prepare("UPDATE ads_cuentas SET conectada = 0, access_token = '' WHERE store_id = ?").run(storeId);
+  db.prepare('DELETE FROM ads_cuentas_extra WHERE store_id = ?').run(storeId);
 }
 
 async function graph<T>(url: string, init?: RequestInit): Promise<{ ok: boolean; body: T & { error?: { message?: string } } }> {
@@ -100,7 +152,7 @@ export async function opcionesDeConexion(storeId: string, acceso: AccesoMeta): P
 /** Paso 2: el dueño elige cuenta publicitaria y página, y queda conectada. */
 export function guardarSeleccion(
   storeId: string,
-  sel: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string },
+  sel: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string; extras?: CuentaExtra[] },
 ): { ok?: true; error?: string } {
   const f = filaDe(storeId);
   if (!f?.access_token) return { error: 'Vuelve a autorizar con Facebook.' };
@@ -108,6 +160,8 @@ export function guardarSeleccion(
   db.prepare(
     `UPDATE ads_cuentas SET ad_account_id = ?, ad_account_nombre = ?, moneda = ?, page_id = ?, page_nombre = ?, conectada = 1 WHERE store_id = ?`,
   ).run(sel.adAccountId, sel.adAccountNombre || sel.adAccountId, sel.moneda || '', sel.pageId || '', sel.pageNombre || '', storeId);
+  // Sin lista de adicionales se conservan las que había (menos la que ahora es la principal).
+  guardarExtras(storeId, sel.extras ?? cuentasExtra(storeId));
   return { ok: true };
 }
 

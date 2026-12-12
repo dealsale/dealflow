@@ -182,9 +182,22 @@ export function urlsDeAtributos(attrs: { name?: unknown; value?: unknown; key?: 
 async function viajesShopify(storeId: string, gids: string[]): Promise<Map<string, Viaje>> {
   const out = new Map<string, Viaje>();
   if (!gids.length) return out;
-  const { credShopify, shopifyGQL } = await import('./shopify.js');
-  const cred = credShopify(storeId);
-  if (!cred) return out;
+  const { credShopifyDe, shopifyGQL } = await import('./shopify.js');
+  // Una tienda de DealFlow puede tener varias tiendas Shopify: cada pedido se consulta en la suya.
+  const shopDe = db.prepare("SELECT COALESCE(shopify_shop, '') AS shop FROM orders WHERE store_id = ? AND shopify_gid = ?");
+  const porShop = new Map<string, string[]>();
+  for (const g of gids) {
+    const shop = (shopDe.get(storeId, g) as { shop: string } | undefined)?.shop || '';
+    porShop.set(shop, [...(porShop.get(shop) || []), g]);
+  }
+  for (const [shop, lista] of porShop) {
+    const cred = credShopifyDe(storeId, shop);
+    if (cred) await viajesDeShop(cred, lista, out);
+  }
+  return out;
+}
+async function viajesDeShop(cred: import('./shopify.js').ShopifyCred, gids: string[], out: Map<string, Viaje>): Promise<void> {
+  const { shopifyGQL } = await import('./shopify.js');
   for (let i = 0; i < gids.length; i += 50) {
     const r = await shopifyGQL<{ nodes: ({ id: string; customAttributes?: { key: string; value: string }[]; customerJourneySummary?: { ready: boolean; lastVisit: Visita; firstVisit: Visita } | null } | null)[] }>(cred, Q_VIAJE, { ids: gids.slice(i, i + 50) });
     if (!r.ok) { console.warn('[atribucion] shopify', r.error); break; }
@@ -194,7 +207,6 @@ async function viajesShopify(storeId: string, gids: string[]): Promise<Map<strin
       out.set(n.id, { listo: !!j?.ready, urls: [...urlsDeVisita(j?.lastVisit), ...urlsDeVisita(j?.firstVisit), ...urlsDeAtributos(n.customAttributes || [])] });
     }
   }
-  return out;
 }
 const handlesDe = (urls: string[]) => [...new Set(urls.map((u) => (u.match(/\/products\/([a-z0-9-]+)/i) || [])[1]).filter(Boolean))].map((h) => `/products/${String(h).toLowerCase()}`);
 

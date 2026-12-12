@@ -425,6 +425,7 @@ export interface ApiOrder {
   confirmacion?: string;
   confirmacionError?: string;
   shopifyEnviado?: boolean;
+  shopifyShop?: string;
 }
 /** Novedad de envío reportada por la transportadora (Effi). */
 export interface PropuestaNovedad { solucion: 'ofrecer' | 'redireccionar' | 'devolver'; fecha?: string; recibe?: string; direccion?: string; telefono?: string; nota?: string; origen?: 'bot' | 'panel' }
@@ -510,7 +511,8 @@ export const apiSkydropxCancelar = (rowId: string, motivo: string) => req<{ ok: 
 
 // ── Shopify (Admin API) ──
 export interface RevisionShopify { at: string; ok: boolean; nuevos: number; revisados: number; error: string; aviso: string }
-export interface EstadoShopify { conectado: boolean; shop: string; nombre: string; via?: string; metodo?: string; revision?: RevisionShopify | null; appDisponible?: boolean }
+export interface TiendaShopify { shop: string; nombre: string; principal: boolean }
+export interface EstadoShopify { conectado: boolean; shop: string; nombre: string; via?: string; metodo?: string; revision?: RevisionShopify | null; appDisponible?: boolean; tiendas?: TiendaShopify[] }
 export const apiShopifyEstado = () => req<EstadoShopify>('/api/shopify/estado', 'GET');
 export interface TiendaPapelera { archivo: string; storeId: string; nombre: string; correo: string; eliminadaAt: string; eliminadaPor: string; venceAt: string; pedidos: number; leads: number; productos: number; tamanoKb: number }
 export interface Respaldo { archivo: string; tamanoMb: number; fecha: string; cifrado?: boolean; manual?: boolean }
@@ -527,7 +529,7 @@ export const apiShopifyConectar = (shop: string, creds: { token?: string; client
   req<{ ok: true; nombre: string; shop: string }>('/api/shopify/conectar', 'POST', { shop, ...creds });
 export const apiShopifyPublicarProducto = (productId: string, activar?: boolean) =>
   req<{ ok: true; productId: string; status: string; variantes: number; imagenes: number; vinculadas: number }>('/api/shopify/publicar-producto', 'POST', { productId, activar: !!activar });
-export const apiShopifyDesconectar = () => req<{ ok: true }>('/api/shopify/desconectar', 'POST');
+export const apiShopifyDesconectar = (shop?: string) => req<{ ok: true }>('/api/shopify/desconectar', 'POST', shop ? { shop } : {});
 
 export interface EventoLog { nivel: string; evento: string; detalle: string; leadId: string | null; createdAt: string }
 export const apiLogs = (leadId?: string) => req<{ logs: EventoLog[] }>(`/api/logs${leadId ? `?leadId=${encodeURIComponent(leadId)}` : ''}`, 'GET');
@@ -806,7 +808,10 @@ export interface Campana {
 export interface CuentaAds {
   conectada: boolean; adAccountId: string; adAccountNombre: string;
   pageId: string; pageNombre: string; moneda: string;
+  /** Otras cuentas publicitarias de la misma cuenta de Meta (su gasto y resultados también se traen). */
+  extras?: CuentaAdsExtra[];
 }
+export interface CuentaAdsExtra { id: string; nombre: string; moneda: string }
 export interface OpcionesAds {
   cuentas: { id: string; nombre: string; moneda: string }[];
   paginas: { id: string; nombre: string }[];
@@ -828,10 +833,18 @@ export const apiCampanaTextos = (id: string, b: { tono?: string; cantidad?: numb
   req<ConCreditos<{ copys: CopysAnuncio }>>(`/api/campanas/${id}/textos`, 'POST', b);
 // Administrador de anuncios del cliente
 export const apiAdsConectar = (acceso: { code?: string; accessToken?: string }) => req<{ opciones: OpcionesAds }>('/api/ads/conectar', 'POST', acceso);
-export const apiMetaEstado = () => req<{ messenger: boolean; instagram: boolean; paginas: string[] }>('/api/meta/estado', 'GET');
-export const apiMetaConectar = (acceso: { code?: string; accessToken?: string }) => req<{ ok: true; paginas: { nombre: string; conIg: boolean }[] }>('/api/meta/conectar', 'POST', acceso);
+export interface PaginaMeta { pageId: string; nombre: string; conIg: boolean }
+export interface PaginaCandidata extends PaginaMeta { conectada: boolean; enOtraTienda: boolean }
+export interface EstadoMeta { messenger: boolean; instagram: boolean; paginas: string[]; detalle?: PaginaMeta[]; candidatas?: PaginaCandidata[] }
+export const apiMetaEstado = () => req<EstadoMeta>('/api/meta/estado', 'GET');
+export const apiMetaConectar = (acceso: { code?: string; accessToken?: string }) => req<{ ok: true; paginas: { nombre: string; conIg: boolean }[]; elegir?: boolean; candidatas?: PaginaCandidata[] }>('/api/meta/conectar', 'POST', acceso);
+export const apiMetaElegirPaginas = (pageIds: string[]) => req<{ ok: true; paginas: { nombre: string; conIg: boolean }[] }>('/api/meta/paginas/elegir', 'POST', { pageIds });
+export const apiMetaQuitarPagina = (pageId: string) => req<{ ok: true }>(`/api/meta/paginas/${encodeURIComponent(pageId)}`, 'DELETE');
+export const apiAdsCuentasDisponibles = () => req<{ cuentas: CuentaAdsExtra[] }>('/api/ads/cuentas/disponibles', 'GET');
+export const apiAdsGuardarExtras = (extras: CuentaAdsExtra[]) => req<{ ads: CuentaAds }>('/api/ads/cuentas/extras', 'POST', { extras });
+export const apiAdsPrincipal = (id: string) => req<{ ads: CuentaAds }>('/api/ads/cuentas/principal', 'POST', { id });
 export const apiMetaDesconectar = () => req<{ ok: true }>('/api/meta', 'DELETE');
-export const apiAdsSeleccionar = (b: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string }) =>
+export const apiAdsSeleccionar = (b: { adAccountId: string; adAccountNombre: string; moneda: string; pageId: string; pageNombre: string; extras?: CuentaAdsExtra[] }) =>
   req<{ ads: CuentaAds }>('/api/ads/seleccionar', 'POST', b);
 export const apiAdsDesconectar = () => req<{ ads: CuentaAds }>('/api/ads', 'DELETE');
 export const apiPublicarCampana = (id: string, b: { presupuesto: number; textoIdx?: number; tituloIdx?: number; descripcionIdx?: number; creativoIdx?: number }) =>

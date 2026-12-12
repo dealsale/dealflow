@@ -1,4 +1,4 @@
-import { apiGuardarSkyClaude, apiGuardarSkyClavePropia, apiSkyClavePropia, apiShopifyPedidosCfg, apiShopifyPedidosGuardar, apiShopifyTraerPedidos, type CfgPedidosShopify } from '../lib/api';
+import { apiGuardarSkyClaude, apiGuardarSkyClavePropia, apiSkyClavePropia, apiShopifyPedidosCfg, apiShopifyPedidosGuardar, apiShopifyTraerPedidos, apiAdsCuentasDisponibles, type CfgPedidosShopify, type CuentaAdsExtra } from '../lib/api';
 import { ConectorClaude } from '../components/ConectorClaude';
 import { Icono, IcoTexto } from '../components/Icono';
 import { useEffect, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import { IntegracionFila, LogoInteg } from '../components/IntegracionFila';
 import { DiagnosticoMessenger, CapiCard, AnunciosProductos } from '../components/MetaExtras';
 import { ExtensionDescarga, ExtensionShopify } from '../components/ExtensionShopify';
 import { LogoMarca, type Marca } from '../components/LogoMarca';
+import { confirmar } from '../components/dialogs';
 
 // Integraciones que muestran el logo real de la marca.
 const MARCA_INTEG: Record<string, Marca> = { deepseek: 'deepseek', claude: 'claude', openai: 'openai', grok: 'grok', wa: 'whatsapp' };
@@ -120,6 +121,26 @@ function ShopifyCard({ df }: { df: DealFlowState }) {
               <div style={{ fontSize: 12.5, color: 'var(--df-text-body)', lineHeight: 1.5 }}>✓ Conectada{df.shopifyVia === 'app' ? <> con la <b>app DealFlow</b> instalada en tu tienda</> : df.shopifyMetodo === 'cc' ? <> a mano con <b>Client ID + Secret</b></> : df.shopifyMetodo === 'token' ? <> a mano con <b>Admin API token</b></> : ''}. Los pedidos nuevos de Shopify llegan a DealFlow{df.shopifyVia === 'app' ? '' : ' (se revisan cada 5 minutos)'}.</div>
               <RevisionPedidosShopify df={df} />
               <PedidosShopifyCfg alTraer={() => void df.recargarPedidos?.()} />
+              {/* Varias tiendas Shopify en esta misma tienda de DealFlow: los pedidos de todas llegan aquí. */}
+              <div style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--df-text-strong)' }}>Tus tiendas de Shopify ({df.shopifyTiendas.length})</div>
+                {df.shopifyTiendas.map((t) => (
+                  <div key={t.shop} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+                    <LogoMarca marca="shopify" size={15} />
+                    <span style={{ fontWeight: 600 }}>{t.nombre || t.shop.replace('.myshopify.com', '')}</span>
+                    <span style={{ color: 'var(--df-text-faint)' }}>{t.shop}</span>
+                    {t.principal && <span title="De esta tienda salen los productos y el pago del plan" style={{ fontSize: 10.5, fontWeight: 700, background: 'var(--df-brand-subtle-3)', color: 'var(--df-brand)', borderRadius: 5, padding: '1px 6px' }}>principal</span>}
+                    {df.shopifyTiendas.length > 1 && <button onClick={async () => { if (await confirmar({ titulo: `Quitar ${t.nombre || t.shop}`, mensaje: t.principal ? 'Sus pedidos nuevos dejan de llegar a DealFlow y la siguiente tienda pasa a ser la principal. Los pedidos que ya llegaron se quedan.' : 'Sus pedidos nuevos dejan de llegar a DealFlow. Los que ya llegaron se quedan.', aceptar: 'Quitar', peligro: true })) df.quitarShopify(t.shop); }} style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 0, color: 'var(--df-danger)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Quitar</button>}
+                  </div>
+                ))}
+                <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>
+                  <b>¿Tienes otra tienda en Shopify?</b> Instala allá la app DealFlow, ábrela y pega aquí el código de 6 caracteres que te muestra. Sus pedidos llegan a esta misma tienda de DealFlow; los productos y el plan siguen saliendo de la principal.
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Código de 6 caracteres" maxLength={6} style={{ ...inp, marginTop: 0, width: 240, letterSpacing: '.08em', fontWeight: 700 }} />
+                  <button onClick={() => { if (codigo.trim()) df.vincularShopifyCodigo(codigo.trim(), (ok) => ok && setCodigo('')); }} disabled={codigo.trim().length !== 6} style={{ ...btnPrimary, opacity: codigo.trim().length !== 6 ? 0.6 : 1 }}>Agregar tienda</button>
+                </div>
+              </div>
             </>
           ) : (
             <>
@@ -246,13 +267,33 @@ function MetaAdsCard({ df }: { df: DealFlowState }) {
   const [cuenta, setCuenta] = useState('');
   const [pagina, setPagina] = useState('');
   const conectada = !!ads?.conectada;
+  // Cuentas publicitarias adicionales (misma cuenta de Meta).
+  const [otras, setOtras] = useState<string[]>([]);
+  const [disponibles, setDisponibles] = useState<CuentaAdsExtra[] | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [errExtra, setErrExtra] = useState('');
+  const extras = ads?.extras || [];
+  const alternarOtra = (id: string) => setOtras((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+  const abrirAgregar = async () => {
+    setCargando(true); setErrExtra('');
+    const r = await apiAdsCuentasDisponibles();
+    setCargando(false);
+    if (r.error || !r.data) { setErrExtra(r.error || 'No pudimos leer tus cuentas publicitarias.'); return; }
+    const sinAct = (x: string) => x.replace(/^act_/, '');
+    setDisponibles(r.data.cuentas.filter((c) => sinAct(c.id) !== sinAct(ads?.adAccountId || '')));
+    setOtras(extras.map((x) => x.id));
+  };
+  const guardarOtras = async () => {
+    const lista = (disponibles || []).filter((c) => otras.includes(c.id));
+    if (await df.guardarExtrasAds(lista)) setDisponibles(null);
+  };
 
   const [abierta, setAbierta] = useState(false);
   return (
     <IntegracionFila
       logo={<LogoInteg fondo="#1877F2"><Icono nombre="campana" tam={18} color="#fff" /></LogoInteg>}
       nombre="Meta Ads (Administrador de anuncios)"
-      desc={conectada ? `✓ ${ads!.adAccountNombre}${ads!.pageNombre ? ` · página ${ads!.pageNombre}` : ''}` : 'Trae el gasto, las impresiones y los clics de cada anuncio para ver en Estadísticas el costo por chat, por pedido y el ROAS.'}
+      desc={conectada ? `✓ ${ads!.adAccountNombre}${extras.length ? ` + ${extras.length} cuenta(s) más` : ''}${ads!.pageNombre ? ` · página ${ads!.pageNombre}` : ''}` : 'Trae el gasto, las impresiones y los clics de cada anuncio para ver en Estadísticas el costo por chat, por pedido y el ROAS.'}
       estado={conectada ? 'on' : 'off'}
       abierta={abierta}
       onToggle={() => setAbierta((v) => !v)}
@@ -270,11 +311,23 @@ function MetaAdsCard({ df }: { df: DealFlowState }) {
               <Dropdown value={pagina} onChange={setPagina} placeholder="Elige una…"
                 options={[{ value: '', label: 'Elige una…' }, ...ops.paginas.map((p) => ({ value: p.id, label: p.nombre }))]} />
             </div>
+            {cuenta && ops.cuentas.length > 1 && (
+              <div>
+                <div style={lbl}>Otras cuentas publicitarias (opcional)</div>
+                <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.5, marginBottom: 6 }}>Marca las demás cuentas donde también pautas: su gasto y resultados entran a tus Estadísticas. Las campañas nuevas se crean en la cuenta de arriba (la principal).</div>
+                {ops.cuentas.filter((a) => a.id !== cuenta).map((a) => (
+                  <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', padding: '2px 0' }}>
+                    <input type="checkbox" checked={otras.includes(a.id)} onChange={() => alternarOtra(a.id)} />
+                    <span>{a.nombre} ({a.moneda})</span>
+                  </label>
+                ))}
+              </div>
+            )}
             <button
               onClick={() => {
                 const a = ops.cuentas.find((x) => x.id === cuenta);
                 const p = ops.paginas.find((x) => x.id === pagina);
-                df.elegirCuentaAds({ adAccountId: cuenta, adAccountNombre: a?.nombre || '', moneda: a?.moneda || '', pageId: pagina, pageNombre: p?.nombre || '' });
+                df.elegirCuentaAds({ adAccountId: cuenta, adAccountNombre: a?.nombre || '', moneda: a?.moneda || '', pageId: pagina, pageNombre: p?.nombre || '', extras: ops.cuentas.filter((x) => x.id !== cuenta && otras.includes(x.id)) });
               }}
               disabled={!cuenta}
               style={{ ...btnPrimary, opacity: cuenta ? 1 : 0.6, alignSelf: 'flex-start' }}
@@ -288,6 +341,42 @@ function MetaAdsCard({ df }: { df: DealFlowState }) {
         {df.mkError && !conectada && <div style={{ color: 'var(--df-danger-dark)', fontSize: 12.5 }}>{df.mkError}</div>}
         {!conectada && !ops && <div style={{ fontSize: 12, color: 'var(--df-text-faint)' }}>Si Facebook entra solo con la cuenta equivocada, cierra sesión en facebook.com o abre DealFlow en una ventana de incógnito.</div>}
         {conectada && <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>Se actualiza sola cada 30 minutos. Mira los resultados en <b>Estadísticas → Conversión por anuncio</b>.</div>}
+        {conectada && (
+          <div style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--df-text-strong)' }}>Tus cuentas publicitarias ({1 + extras.length})</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 600 }}>{ads!.adAccountNombre}</span>
+              <span title="Aquí se crean y administran las campañas" style={{ fontSize: 10.5, fontWeight: 700, background: 'var(--df-brand-subtle-3)', color: 'var(--df-brand)', borderRadius: 5, padding: '1px 6px' }}>principal</span>
+            </div>
+            {extras.map((x) => (
+              <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 600 }}>{x.nombre}</span>
+                <span style={{ color: 'var(--df-text-faint)' }}>{x.moneda}</span>
+                <button onClick={() => void df.principalAds(x.id)} style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 0, color: 'var(--df-brand)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Usar como principal</button>
+                <button onClick={() => void df.guardarExtrasAds(extras.filter((y) => y.id !== x.id))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--df-danger)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Quitar</button>
+              </div>
+            ))}
+            <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>De todas se trae el gasto y los resultados para tus Estadísticas. Las campañas nuevas, las alertas y el administrador de anuncios trabajan con la <b>principal</b>.</div>
+            {disponibles ? (
+              <>
+                {disponibles.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--df-text-muted)' }}>Tu cuenta de Meta no tiene más cuentas publicitarias.</div>}
+                {disponibles.map((a) => (
+                  <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={otras.includes(a.id)} onChange={() => alternarOtra(a.id)} />
+                    <span>{a.nombre} ({a.moneda})</span>
+                  </label>
+                ))}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {disponibles.length > 0 && <button onClick={() => void guardarOtras()} style={btnPrimary}>Guardar cuentas</button>}
+                  <button onClick={() => setDisponibles(null)} style={btnGhost}>Cancelar</button>
+                </div>
+              </>
+            ) : (
+              <button onClick={() => void abrirAgregar()} disabled={cargando} style={{ ...btnGhost, alignSelf: 'flex-start', opacity: cargando ? 0.7 : 1 }}>{cargando ? 'Buscando tus cuentas…' : 'Agregar o quitar cuentas publicitarias'}</button>
+            )}
+            {(errExtra || df.mkError) && <div style={{ color: 'var(--df-danger-dark)', fontSize: 12.5 }}>{errExtra || df.mkError}</div>}
+          </div>
+        )}
         {conectada && <AnunciosProductos productos={df.products.filter((p) => (p.tipo || 'producto') === 'producto').map((p) => ({ id: String(p.id), nombre: p.nombre }))} />}
         {conectada ? (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -351,6 +440,13 @@ function MetaCanalesCard({ df }: { df: DealFlowState }) {
   const e = df.metaEstado;
   const on = e.messenger || e.instagram;
   const [abierta, setAbierta] = useState(false);
+  const candidatas = e.candidatas || [];
+  const detalle = e.detalle || [];
+  // Páginas marcadas para conectar: de entrada, las que ya estaban conectadas.
+  const [marcadas, setMarcadas] = useState<string[]>([]);
+  const firma = candidatas.map((c) => c.pageId + (c.conectada ? '1' : '0')).join(',');
+  useEffect(() => { setMarcadas(candidatas.filter((c) => c.conectada).map((c) => c.pageId)); if (candidatas.length) setAbierta(true); }, [firma]); // eslint-disable-line react-hooks/exhaustive-deps
+  const alternar = (id: string) => setMarcadas((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
   return (
     <IntegracionFila
       logo={<LogoInteg><span style={{ display: 'flex', alignItems: 'center', gap: 2 }}><LogoMarca marca="messenger" size={18} /><LogoMarca marca="instagram" size={18} /></span></LogoInteg>}
@@ -366,6 +462,39 @@ function MetaCanalesCard({ df }: { df: DealFlowState }) {
         {on && <button onClick={df.desconectarMeta} style={btnGhostRed}>Desconectar</button>}
       </div>
       {df.metaMsg && <div style={{ fontSize: 12.5, marginTop: 8, color: df.metaMsg.startsWith('✓') ? 'var(--df-brand-dark)' : 'var(--df-danger-dark)' }}>{df.metaMsg}</div>}
+      {/* Tu cuenta de Facebook tiene varias páginas: marca cuáles atiende ESTA tienda. */}
+      {candidatas.length > 0 && (
+        <div style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: '10px 12px', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--df-text-strong)' }}>Elige las páginas de esta tienda</div>
+          <div style={{ fontSize: 12, color: 'var(--df-text-muted)', lineHeight: 1.5 }}>Solo las que marques quedan conectadas: sus mensajes de Messenger e Instagram llegan a este Inbox. Las demás no se tocan.</div>
+          {candidatas.map((c) => (
+            <label key={c.pageId} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, cursor: 'pointer', lineHeight: 1.4 }}>
+              <input type="checkbox" checked={marcadas.includes(c.pageId)} onChange={() => alternar(c.pageId)} style={{ marginTop: 2 }} />
+              <span>
+                <b>{c.nombre}</b>{c.conIg ? ' · con Instagram' : ''}{c.conectada ? ' · ya conectada aquí' : ''}
+                {c.enOtraTienda && <span style={{ display: 'block', fontSize: 11.5, color: 'var(--df-warning)' }}>Ya está conectada en otra tienda de DealFlow. Si la marcas, se pasa a esta y deja de atender en la otra.</span>}
+              </span>
+            </label>
+          ))}
+          <div>
+            <button onClick={() => void df.elegirPaginasMeta(marcadas)} disabled={df.metaLoading || !marcadas.length} style={{ ...btnPrimary, opacity: df.metaLoading || !marcadas.length ? 0.6 : 1 }}>{df.metaLoading ? 'Conectando…' : `Conectar ${marcadas.length || ''} página(s)`}</button>
+          </div>
+        </div>
+      )}
+      {on && !candidatas.length && detalle.length > 0 && (
+        <div style={{ border: '1px solid var(--df-border)', borderRadius: 10, padding: '10px 12px', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--df-text-strong)' }}>Páginas conectadas ({detalle.length})</div>
+          {detalle.map((p) => (
+            <div key={p.pageId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' }}>
+              <LogoMarca marca="messenger" size={15} />
+              <span style={{ fontWeight: 600 }}>{p.nombre}</span>
+              {p.conIg && <LogoMarca marca="instagram" size={14} />}
+              <button onClick={async () => { if (await confirmar({ titulo: `Quitar ${p.nombre}`, mensaje: 'Sus mensajes nuevos dejan de llegar a este Inbox. Los chats que ya tienes se quedan.', aceptar: 'Quitar', peligro: true })) void df.quitarPaginaMeta(p.pageId); }} style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 0, color: 'var(--df-danger)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Quitar</button>
+            </div>
+          ))}
+          <div style={{ fontSize: 12, color: 'var(--df-text-muted)' }}>Para agregar o cambiar páginas de la misma cuenta de Facebook, dale <b>Reconectar</b> y marca las que quieras.</div>
+        </div>
+      )}
       {on && <DiagnosticoMessenger />}
     </IntegracionFila>
   );
