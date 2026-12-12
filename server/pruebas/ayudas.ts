@@ -10,6 +10,9 @@ import '../src/plantillas.js';
 import '../src/cambiosPedido.js';
 import '../src/shopifyPedidos.js';
 import '../src/avisosEstado.js';
+import '../src/versiones.js';
+import '../src/contactos.js';
+import '../src/despachos.js';
 
 export { db, uid };
 
@@ -63,12 +66,12 @@ export function crearOrden(storeId: string, d: { leadId?: string; tel?: string; 
 }
 
 /** Deja una plantilla de DealFlow como aprobada por Meta para la tienda. */
-export function aprobarPlantilla(storeId: string, nombre: string): void {
+export function aprobarPlantilla(storeId: string, nombre: string, cuerpo = 'Hola {{1}}, tu pedido {{3}} de {{2}} va con {{4}}. Guía: {{5}}'): void {
   let t = db.prepare('SELECT id FROM meta_templates WHERE nombre = ?').get(nombre) as { id: string } | undefined;
   if (!t) {
     t = { id: uid() };
     db.prepare("INSERT INTO meta_templates (id, nombre, categoria, idioma, cuerpo) VALUES (?,?,'UTILITY','es',?)")
-      .run(t.id, nombre, 'Hola {{1}}, tu pedido {{3}} de {{2}} va con {{4}}. Guía: {{5}}');
+      .run(t.id, nombre, cuerpo);
   }
   db.prepare("INSERT OR REPLACE INTO meta_template_pub (template_id, store_id, estado, updated_at) VALUES (?,?,'aprobada', datetime('now'))").run(t.id, storeId);
 }

@@ -49,8 +49,8 @@ DealFlow es una plataforma SaaS para tiendas online y dropshippers en Colombia: 
 
 ## Pruebas automáticas
 
-- `cd server && npm test` corre las pruebas de `server/pruebas/*.test.ts` (anti-baneo, aviso de la guía, toma del pedido). Tardan unos segundos.
-- Son seguras: cada corrida usa una base nueva y vacía en una carpeta temporal y un Meta de mentira que solo anota lo que se enviaría (`pruebas/entorno.ts`); cualquier otra salida a internet se bloquea.
+- `cd server && npm test` corre las pruebas de `server/pruebas/*.test.ts` (anti-baneo, aviso de la guía, toma del pedido, asistente, avisos de estado y silencio nocturno, remarketing, despacho con Dropi y Effi, restaurantes). Tardan unos segundos.
+- Son seguras: cada corrida usa una base nueva y vacía en una carpeta temporal y un Meta de mentira que solo anota lo que se enviaría (`pruebas/entorno.ts`); cualquier otra salida a internet se bloquea. Para probar reglas que dependen de la hora se usa `ponerHora(h)` (hora de Colombia) y para simular a Dropi, `dropiResponde(...)`.
 - **No se publica con una prueba en rojo.** Si falla, o el cambio rompió una regla (se arregla el cambio) o la regla cambió a propósito (se confirma con el dueño y se actualiza la prueba).
 - Al tocar una regla de negocio o arreglar un error de producción, agrega o ajusta su prueba. Los datos se arman con las ayudas de `pruebas/ayudas.ts` (tienda, chat, mensajes, pedido, plantilla aprobada).
 
