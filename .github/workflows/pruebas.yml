@@ -1,0 +1,35 @@
+# Corre las pruebas automáticas y confirma que servidor y panel compilan, en cada subida.
+# Es un aviso: Railway sigue desplegando `main` por su cuenta. Si esto sale en rojo, hay que revisar.
+name: Pruebas
+
+on:
+  push:
+    branches: [main, dealflow-app]
+  pull_request:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            app/package-lock.json
+      - name: Servidor · pruebas automáticas
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+      - name: Servidor · compila
+        working-directory: server
+        run: npm run build
+      - name: Panel · compila
+        working-directory: app
+        run: |
+          npm ci
+          npm run build

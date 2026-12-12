@@ -7,7 +7,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.pruebas.json && node --import tsx --test --test-force-exit \"pruebas/*.test.ts\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

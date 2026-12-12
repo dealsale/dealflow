@@ -19,7 +19,7 @@ DealFlow es una plataforma SaaS para tiendas online y dropshippers en Colombia: 
 - **Antes de empezar: `git pull origin main`**. Hubo trabajo de varias sesiones/cuentas a la vez y se pisaron cambios; no trabajes en paralelo con otra sesión.
 - Flujo de publicación (desde la raíz):
   1. Cambia el `build:` de `server/src/index.ts` (ej. `build: 'tema-MMDDHHMM'`).
-  2. `cd server && npm run build` y `cd app && npm run build` (ambos deben compilar sin errores).
+  2. `cd server && npm test` (las pruebas automáticas deben pasar todas), `npm run build` y `cd app && npm run build` (ambos deben compilar sin errores).
   3. Commit en `dealflow-app`, `git push -u origin dealflow-app`, luego `git checkout main && git pull origin main && git merge --no-edit dealflow-app && git push origin main && git checkout dealflow-app`.
   4. Revisa el despliegue: `gh api repos/dealsale/dealflow/commits/<sha>/status --jq .state` hasta `success`.
 - Mensajes de commit en español, explicando el porqué.
@@ -46,6 +46,13 @@ DealFlow es una plataforma SaaS para tiendas online y dropshippers en Colombia: 
 - **Remarketing**: por defecto se excluye a quien ya compró (pedido no cancelado ni devuelto).
 - **Shopify**: un pedido eliminado en DealFlow no se vuelve a importar (`shopify_descartados`).
 - **Plantillas retiradas**: `pedido_en_oficina` y `pedido_en_oficina_v2` (rechazadas por Meta); se usa `pedido_en_oficina_v3`. Para retirar otra, agrégala a `PLANTILLAS_RETIRADAS` en `metaTemplates.ts`.
+
+## Pruebas automáticas
+
+- `cd server && npm test` corre las pruebas de `server/pruebas/*.test.ts` (anti-baneo, aviso de la guía, toma del pedido). Tardan unos segundos.
+- Son seguras: cada corrida usa una base nueva y vacía en una carpeta temporal y un Meta de mentira que solo anota lo que se enviaría (`pruebas/entorno.ts`); cualquier otra salida a internet se bloquea.
+- **No se publica con una prueba en rojo.** Si falla, o el cambio rompió una regla (se arregla el cambio) o la regla cambió a propósito (se confirma con el dueño y se actualiza la prueba).
+- Al tocar una regla de negocio o arreglar un error de producción, agrega o ajusta su prueba. Los datos se arman con las ayudas de `pruebas/ayudas.ts` (tienda, chat, mensajes, pedido, plantilla aprobada).
 
 ## Probar sin tocar producción
 
